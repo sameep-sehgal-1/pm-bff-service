@@ -133,15 +133,15 @@ mvnw.cmd spring-boot:run        # Windows
 java -jar target/PM-BotService-0.0.1-SNAPSHOT.jar
 ```
 
-The app starts on `http://localhost:8080` with the mock ML Agent active by default
+The app starts on `http://localhost:8081` with the mock ML Agent active by default
 (`ml-agent.mode: mock`).
 
-- Swagger UI: http://localhost:8080/swagger-ui.html
-- OpenAPI JSON: http://localhost:8080/v3/api-docs
-- Health: http://localhost:8080/actuator/health,
+- Swagger UI: http://localhost:8081/swagger-ui.html
+- OpenAPI JSON: http://localhost:8081/v3/api-docs
+- Health: http://localhost:8081/actuator/health,
   `/actuator/health/liveness`, `/actuator/health/readiness`
-- Metrics: http://localhost:8080/actuator/prometheus
-- Circuit breaker state: http://localhost:8080/actuator/circuitbreakers
+- Metrics: http://localhost:8081/actuator/prometheus
+- Circuit breaker state: http://localhost:8081/actuator/circuitbreakers
 
 > **Swagger UI's "Try it out" cannot render a live SSE stream** — it waits for the
 > connection to close, then shows the buffered body. Use the `curl -N` commands below
@@ -181,7 +181,7 @@ Log/monitoring correlation for one chatbot interaction is handled entirely throu
 ### 1. Start a new conversation
 
 ```bash
-curl -N -X POST "http://localhost:8080/back-office-ai-pm/api/v1/chat/messages" \
+curl -N -X POST "http://localhost:8081/back-office-ai-pm/api/v1/chat/messages" \
   -H "Content-Type: application/json" \
   -H "Accept: text/event-stream" \
   -H "X-User-Id: analyst-1" \
@@ -206,7 +206,7 @@ question or asks for more information has none.
 Resend the transcript so far as `history`, appended with the new message:
 
 ```bash
-curl -N -X POST "http://localhost:8080/back-office-ai-pm/api/v1/chat/messages" \
+curl -N -X POST "http://localhost:8081/back-office-ai-pm/api/v1/chat/messages" \
   -H "Content-Type: application/json" \
   -H "X-Tenant-Id: tenant-42" \
   -H "X-Org-Id: org-7" \
@@ -230,10 +230,10 @@ curl -N -X POST ".../chat/messages" -H "Content-Type: application/json" -H "X-Te
 ### 4. Request validation
 
 ```bash
-curl -s -X POST "http://localhost:8080/back-office-ai-pm/api/v1/chat/messages" -H "Content-Type: application/json" -H "X-Tenant-Id: t" -H "X-Org-Id: o" -d '{"message":""}'
+curl -s -X POST "http://localhost:8081/back-office-ai-pm/api/v1/chat/messages" -H "Content-Type: application/json" -H "X-Tenant-Id: t" -H "X-Org-Id: o" -d '{"message":""}'
 # -> 400 VALIDATION_ERROR: "message: message must not be blank"
 
-curl -s -X POST "http://localhost:8080/back-office-ai-pm/api/v1/chat/messages" -H "Content-Type: application/json" -H "X-Org-Id: o" -d '{"message":"hi"}'
+curl -s -X POST "http://localhost:8081/back-office-ai-pm/api/v1/chat/messages" -H "Content-Type: application/json" -H "X-Org-Id: o" -d '{"message":"hi"}'
 # -> 400 VALIDATION_ERROR: "X-Tenant-Id header must not be blank" (missing entirely, same result)
 ```
 
@@ -244,11 +244,11 @@ couple of `trigger:error` calls will open it. Each call makes up to 4 attempts (
 retries, since nothing has streamed yet), and every attempt counts toward the breaker:
 
 ```bash
-for i in 1 2 3 4 5; do curl -s -o /dev/null -X POST "http://localhost:8080/back-office-ai-pm/api/v1/chat/messages" -H "Content-Type: application/json" -H "X-Tenant-Id: t" -H "X-Org-Id: o" -d '{"message":"trigger:error"}'; done
-curl -s http://localhost:8080/actuator/circuitbreakers   # state: OPEN
-curl -N -X POST "http://localhost:8080/back-office-ai-pm/api/v1/chat/messages" -H "Content-Type: application/json" -H "X-Tenant-Id: t" -H "X-Org-Id: o" -d '{"message":"hello"}'
+for i in 1 2 3 4 5; do curl -s -o /dev/null -X POST "http://localhost:8081/back-office-ai-pm/api/v1/chat/messages" -H "Content-Type: application/json" -H "X-Tenant-Id: t" -H "X-Org-Id: o" -d '{"message":"trigger:error"}'; done
+curl -s http://localhost:8081/actuator/circuitbreakers   # state: OPEN
+curl -N -X POST "http://localhost:8081/back-office-ai-pm/api/v1/chat/messages" -H "Content-Type: application/json" -H "X-Tenant-Id: t" -H "X-Org-Id: o" -d '{"message":"hello"}'
 # -> immediate `service_error` event, errorCode: CONCURRENCY_LIMIT_REACHED — the mock is never called
-curl -s http://localhost:8080/actuator/health/readiness  # -> still UP
+curl -s http://localhost:8081/actuator/health/readiness  # -> still UP
 ```
 
 ## Authentication
@@ -281,10 +281,10 @@ a k8s liveness/readiness prober has no BFF session cookie to send.
 
 ```bash
 # mode: NONE (default) — works with no cookie at all
-curl -N -X POST "http://localhost:8080/back-office-ai-pm/api/v1/chat/messages" -H "Content-Type: application/json" -H "X-Tenant-Id: t" -H "X-Org-Id: o" -d '{"message":"hello"}'
+curl -N -X POST "http://localhost:8081/back-office-ai-pm/api/v1/chat/messages" -H "Content-Type: application/json" -H "X-Tenant-Id: t" -H "X-Org-Id: o" -d '{"message":"hello"}'
 
 # mode: BFF_SESSION — needs only a session record to exist in Redis for this cookie+tenant
-curl -N -X POST "http://localhost:8080/back-office-ai-pm/api/v1/chat/messages" \
+curl -N -X POST "http://localhost:8081/back-office-ai-pm/api/v1/chat/messages" \
   -H "Content-Type: application/json" \
   -H "Cookie: SESSION=<value>" \
   -H "X-Tenant-Id: t" \
@@ -326,7 +326,7 @@ or set the cookie on the Swagger page's origin first from DevTools
 including Windows PowerShell (`curl.exe`, not `curl`).
 
 ```bash
-curl "http://localhost:8080/back-office-ai-pm/api/v1/debug/session-lookup" -H "Cookie: SESSION=<value>" -H "X-Tenant-Id: t"
+curl "http://localhost:8081/back-office-ai-pm/api/v1/debug/session-lookup" -H "Cookie: SESSION=<value>" -H "X-Tenant-Id: t"
 ```
 
 Returns `200` with `{ username, tenantId, accessToken, refreshToken, contextJson,
@@ -598,11 +598,11 @@ A multi-stage `Dockerfile` is provided — stage 1 builds the jar with the Maven
 
 ```bash
 docker build -t pm-bot-service .
-docker run -p 8080:8080 pm-bot-service
+docker run -p 8081:8081 pm-bot-service
 
 # override any application.yml property via Spring Boot's relaxed env-var binding —
 # no image rebuild needed, e.g. to point at a real ML Agent and enable BFF auth:
-docker run -p 8080:8080 \
+docker run -p 8081:8081 \
   -e ML_AGENT_MODE=grpc -e ML_AGENT_GRPC_HOST=ml-agent -e ML_AGENT_GRPC_PORT=9090 \
   -e CHATBOT_SECURITY_MODE=BFF_SESSION -e REDIS_HOST=redis \
   -e JAVA_OPTS="-Xmx512m -Xms256m" \
@@ -610,7 +610,7 @@ docker run -p 8080:8080 \
 
 # ...or, against a real Azure Cache for Redis with Entra ID/managed-identity auth
 # (no password/connection string anywhere in this config):
-docker run -p 8080:8080 \
+docker run -p 8081:8081 \
   -e CHATBOT_SECURITY_MODE=BFF_SESSION \
   -e REDIS_HOST=redis-fmc-prod.redis.cache.windows.net -e REDIS_PORT=6380 \
   -e REDIS_SSL=true -e REDIS_AZURE_PASSWORDLESS_ENABLED=true \

@@ -49,7 +49,7 @@ The same limitation applies to `POST /api/v1/chat/messages` in `BFF_SESSION` mod
 **Git Bash / macOS / Linux:**
 
 ```bash
-curl -i "http://localhost:8080/back-office-ai-pm/api/v1/debug/session-lookup" \
+curl -i "http://localhost:8081/back-office-ai-pm/api/v1/debug/session-lookup" \
   -H "Cookie: SESSION=<session value>" \
   -H "X-Tenant-Id: <tenant>"
 ```
@@ -57,7 +57,7 @@ curl -i "http://localhost:8080/back-office-ai-pm/api/v1/debug/session-lookup" \
 `--cookie` is equivalent:
 
 ```bash
-curl -i "http://localhost:8080/back-office-ai-pm/api/v1/debug/session-lookup" \
+curl -i "http://localhost:8081/back-office-ai-pm/api/v1/debug/session-lookup" \
   --cookie "SESSION=<session value>" \
   -H "X-Tenant-Id: <tenant>"
 ```
@@ -67,7 +67,7 @@ an alias for `Invoke-WebRequest`, which takes different arguments. Put each argu
 one line, or use PowerShell's backtick for line continuation instead of `\`:
 
 ```powershell
-curl.exe -i "http://localhost:8080/back-office-ai-pm/api/v1/debug/session-lookup" `
+curl.exe -i "http://localhost:8081/back-office-ai-pm/api/v1/debug/session-lookup" `
   -H "Cookie: SESSION=<session value>" `
   -H "X-Tenant-Id: <tenant>"
 ```
@@ -75,7 +75,7 @@ curl.exe -i "http://localhost:8080/back-office-ai-pm/api/v1/debug/session-lookup
 **Windows cmd.exe:** one line, or `^` for continuation:
 
 ```bat
-curl -i "http://localhost:8080/back-office-ai-pm/api/v1/debug/session-lookup" -H "Cookie: SESSION=<session value>" -H "X-Tenant-Id: <tenant>"
+curl -i "http://localhost:8081/back-office-ai-pm/api/v1/debug/session-lookup" -H "Cookie: SESSION=<session value>" -H "X-Tenant-Id: <tenant>"
 ```
 
 Add `-H "X-Correlation-Id: <any id>"` to find this request in the logs easily. The
@@ -92,7 +92,7 @@ Every endpoint's curl is collected in [`API_CURL_REFERENCE.md`](API_CURL_REFEREN
 Browsers *do* attach cookies automatically on same-origin requests, so set the cookie
 on Swagger's own origin first:
 
-1. Open `http://localhost:8080/swagger-ui.html`.
+1. Open `http://localhost:8081/swagger-ui.html`.
 2. Open DevTools → Console and run:
    ```js
    document.cookie = "SESSION=<session value>; path=/";

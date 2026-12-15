@@ -313,7 +313,7 @@ Every stream ends with exactly one of `done`, `error`, or `service_error`.
 **Turn 1 — analyst opens a new chat:**
 
 ```bash
-curl -N -X POST http://localhost:8080/back-office-ai-pm/api/v1/chat/messages \
+curl -N -X POST http://localhost:8081/back-office-ai-pm/api/v1/chat/messages \
   -H "Content-Type: application/json" -H "Accept: text/event-stream" \
   -H "X-Tenant-Id: tenant-42" -H "X-Org-Id: org-7" \
   -d '{"message":"Recommend a policy for missed fraud and compare it with our current policies.","policyContext":{"policySetId":"baseline-01"},"effort":"EFFORT_HIGH"}'
@@ -379,7 +379,7 @@ for you.
 **Turn 2 — follow-up question, same conversation:**
 
 ```bash
-curl -N -X POST http://localhost:8080/back-office-ai-pm/api/v1/chat/messages \
+curl -N -X POST http://localhost:8081/back-office-ai-pm/api/v1/chat/messages \
   -H "Content-Type: application/json" -H "Accept: text/event-stream" \
   -H "X-Tenant-Id: tenant-42" -H "X-Org-Id: org-7" \
   -d '{"history":[{"role":"user","content":"Recommend a policy for missed fraud and compare it with our current policies."},{"role":"assistant","content":"Missed fraud in the selected period clusters on high-value mobile payments from new devices..."}],"policyContext":{"policySetId":"baseline-01"},"message":"How many of the current policies apply to mobile?"}'
