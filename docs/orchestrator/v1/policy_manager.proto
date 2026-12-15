@@ -1,0 +1,184 @@
+syntax = "proto3";
+
+package cmbotservice.mlagent.v1;
+
+import "orchestrator/v1/common.proto";
+
+option java_package = "com.cmbotservice.mlagent.grpc.v1";
+option java_multiple_files = true;
+
+// Policy Manager-specific request and payload types.
+
+message AskPolicyManagerRequest {
+  // Represents the policy context of the question.
+  message PolicyContext {
+    // Identifier of the policy set the question is about.
+    string policy_set_id = 1;
+  }
+
+  // Which model tier answers the question. The service maps each tier to
+  // a model; which model that is may change without a contract change.
+  // Unset uses the service's default model.
+  enum Effort {
+    // Not set; the service's default model answers.
+    EFFORT_UNSPECIFIED = 0;
+    // The medium tier.
+    EFFORT_MEDIUM      = 1;
+    // The high tier.
+    EFFORT_HIGH        = 2;
+    // The pro tier.
+    EFFORT_PRO         = 3;
+  }
+
+  AgentRequestContext request_context = 1;
+
+  // Identifier of the operator making the request.
+  string operator_id = 2;
+
+  // User prompt to be processed by the agent.
+  string prompt = 3;
+
+  // Policy context of the question.
+  PolicyContext policy_context = 4;
+
+  // Existing conversation transcript, when supplied by the caller.
+  repeated ConversationTurn history = 5;
+
+  // Which model answers this turn. Unset uses the service's default model.
+  Effort effort = 6;
+}
+
+// Structured response needing rendered UI components produced by the agent.
+// Sent only by a turn that makes a recommendation; absent from a turn that
+// answers a question or only asks the operator for more information.
+message PolicyManagerAnswerPayload {
+  message PolicyRecommendation {
+    // Kind of change recommended. Clients MUST treat any unrecognised
+    // value as CHANGE_TYPE_UNSPECIFIED.
+    enum ChangeType {
+      // Unspecified change type. UI shows the text fields alone.
+      CHANGE_TYPE_UNSPECIFIED = 0;
+      // A new policy, added to the set.
+      CHANGE_TYPE_NEW         = 1;
+      // No change; the current policy set stands.
+      CHANGE_TYPE_NO_CHANGE   = 2;
+    }
+
+    ChangeType change_type = 1;
+
+    // Short name of the proposed policy. Empty for NO_CHANGE.
+    string title = 2;
+
+    // The proposed policy, in prose, as the agent wrote it. Empty for
+    // NO_CHANGE. It may not match `policy` exactly; `policy` is the
+    // structure the UI renders.
+    // TODO(P10): render this from `policy` in the service instead.
+    string description = 3;
+
+    // Why the agent recommends this change, or no change. Always set.
+    string rationale = 4;
+
+    // The proposed policy, structured. Set for NEW; unset for NO_CHANGE.
+    ProposedPolicy policy = 5;
+  }
+
+  // Placeholder for backtest results. Has no fields yet.
+  message SimulationSummary {}
+
+  // The agent's recommendation for this turn.
+  PolicyRecommendation recommendation = 1;
+
+  // Backtest of `recommendation` against past events. Never set yet.
+  SimulationSummary simulation = 2;
+}
+
+// A new policy as the agent proposes it. Two levels deep, as Policy Manager
+// stores rules: the policy matches when every group holds, and a group holds
+// when all, or any, of its conditions hold.
+message ProposedPolicy {
+  // Channels the policy applies to, e.g. "MOBILE", "WEB".
+  repeated string channels = 1;
+
+  // Event types the policy applies to, e.g. "PAYMENT".
+  repeated string event_types = 2;
+
+  // The conditions, in order. Every group must hold. At least one.
+  repeated ConditionGroup condition_groups = 3;
+
+  // What Policy Manager does when the policy matches.
+  PolicyAction action = 4;
+}
+
+// One group of conditions joined the same way.
+message ConditionGroup {
+  // How the group's conditions combine. Clients MUST treat any unrecognised
+  // value as JOIN_UNSPECIFIED.
+  enum Join {
+    // Not set; never sent by this service.
+    JOIN_UNSPECIFIED = 0;
+    // The group holds when every condition holds.
+    JOIN_ALL         = 1;
+    // The group holds when at least one condition holds.
+    JOIN_ANY         = 2;
+  }
+
+  Join join = 1;
+
+  // The group's conditions, in order. At least one.
+  repeated Condition conditions = 2;
+}
+
+// One test of a fact, written as Policy Manager names it.
+message Condition {
+  // The fact tested, by its Policy Manager id, e.g. "user.id".
+  string fact = 1;
+
+  // How to show the fact. The fact id until the service reads a fact
+  // catalog.
+  string fact_display_name = 2;
+
+  // Policy Manager's operator name, e.g. "GREATER_THAN", "WITHIN",
+  // "BETWEEN", "EQUALS_FACT" or "EMPTY". Clients MUST tolerate names they
+  // do not know and show `operator_display_name`.
+  string operator = 3;
+
+  // How to show the operator, e.g. "Greater than". For EMPTY it follows
+  // `is_empty`: "Is Empty" or "Not Empty", as Policy Manager shows it.
+  string operator_display_name = 4;
+
+  // What the fact is compared with. Exactly one is set.
+  oneof operand {
+    // A single value, as text, e.g. "5000.00".
+    string value = 5;
+    // An inclusive range, for BETWEEN and NOT_BETWEEN.
+    ValueRange range = 6;
+    // The name of a Policy Manager list, for WITHIN, NOT_WITHIN and the
+    // string-within-list operators.
+    string list_name = 7;
+    // Another fact's id, for the operators ending in _FACT.
+    string other_fact = 8;
+    // For EMPTY: true tests that the fact is empty, false that it is not.
+    // Policy Manager stores EMPTY with this value; false shows as
+    // "Not Empty".
+    bool is_empty = 9;
+  }
+}
+
+// Both ends of an inclusive range, as text. Policy Manager calls them
+// "from" and "to"; those are keywords in some generated languages.
+message ValueRange {
+  string lower = 1;
+  string upper = 2;
+}
+
+// What Policy Manager does when a policy matches.
+message PolicyAction {
+  // Policy Manager's action name, as its rules API names it: "ALLOW",
+  // "CHALLENGE", "DENY", "REVIEW", "REDIRECT_COLLECT", "INTERVENE" or
+  // "NONE". Clients MUST tolerate names they do not know and show
+  // `display_name`.
+  string type = 1;
+
+  // How to show the action, e.g. "Review".
+  string display_name = 2;
+}
