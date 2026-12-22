@@ -31,7 +31,7 @@ spring:
       - org.springframework.boot.data.redis.autoconfigure.health.DataRedisHealthContributorAutoConfiguration
   lifecycle:
     # How long in-flight requests/streams get to finish on shutdown before being force-closed.
-    timeout-per-shutdown-phase: 20s
+    timeout-per-shutdown-phase: 300s
   codec:
     # Bounds the server-side request body buffer (this API's payloads are tiny JSON bodies;
     # generous but not unbounded). The ML-agent WebClient has its own, separately configured limit.
@@ -129,17 +129,17 @@ chatbot:
 
 ml-agent:
   # "mock" (default, MockMlAgentClient) or "grpc" (GrpcMlAgentClient, real gRPC calls).
-  mode: ${ML_AGENT_MODE:mock}
+  mode: ${ML_AGENT_MODE:grpc}
   # Only used in mode: grpc — still required (non-blank/positive) because these
   # properties are bound and validated at startup regardless of which client bean ends
   # up active.
-  grpc-host: ${ML_AGENT_GRPC_HOST:localhost}
-  grpc-port: ${ML_AGENT_GRPC_PORT:9090}
+  grpc-host: ${ML_AGENT_GRPC_HOST:agentic-pm-harness}
+  grpc-port: ${ML_AGENT_GRPC_PORT:9096}
   # First-response and idle-stream timeouts share one Reactor operator (see
   # ChatOrchestrationService) but are independently configurable. No separate gRPC
   # deadline is configured — this is the one, client-agnostic timeout authority.
-  first-response-timeout: ${ML_AGENT_FIRST_RESPONSE_TIMEOUT:5s}
-  idle-timeout: ${ML_AGENT_IDLE_TIMEOUT:15s}
+  first-response-timeout: ${ML_AGENT_FIRST_RESPONSE_TIMEOUT:300s}
+  idle-timeout: ${ML_AGENT_IDLE_TIMEOUT:300s}
   grpc-max-inbound-message-size: 1MB
   # Feature toggle for sending Harness gRPC auth token in metadata
   send-harness-auth-token-enabled: ${SEND_HARNESS_AUTH_TOKEN_ENABLED:false}
@@ -172,7 +172,7 @@ chat:
   max-message-length: ${MAX_CHAT_MESSAGE_LENGTH:8000}
   # Absolute ceiling on one ML Agent call's total duration, regardless of activity —
   # see ChatOrchestrationServiceImpl#withTotalDeadline.
-  max-stream-duration: ${MAX_CHAT_STREAM_DURATION:90s}
+  max-stream-duration: ${MAX_CHAT_STREAM_DURATION:300s}
 
 app:
   mock-ml-agent:
