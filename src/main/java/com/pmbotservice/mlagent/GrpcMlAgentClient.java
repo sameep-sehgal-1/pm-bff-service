@@ -57,10 +57,9 @@ import reactor.core.publisher.FluxSink;
  * — never in the protobuf request. Additionally, when {@code
  * ml-agent.send-harness-auth-token-enabled} is true and a Harness gRPC auth token is configured, it
  * is also sent as {@code authorization: Bearer ****} metadata. If both tokens are present, the
- * Harness token takes precedence. Otherwise, e.g. in {@code chatbot.security.mode: NONE} with the
- * feature disabled, no {@code authorization} header is sent at all, exactly as before. The shared
- * {@link #chatAgentStub} is never modified: {@code withCallCredentials} returns a new stub for that
- * one call, so tokens can't cross between concurrent requests.
+ * Harness token takes precedence. The HTTP flow never forwards its JWE. The shared {@link
+ * #chatAgentStub} is never modified: {@code withCallCredentials} returns a new stub for that one
+ * call, so tokens can't cross between concurrent requests.
  *
  * <p>Selected via {@code ml-agent.mode: grpc}; {@link MockMlAgentClient} steps aside automatically
  * ({@code @ConditionalOnProperty} on both, never a runtime check here).
@@ -105,16 +104,6 @@ public class GrpcMlAgentClient implements MlAgentClient {
                   protoRequest.hasPolicyContext(),
                   accessTokenPresent,
                   harnessTokenPresent);
-              log.info(
-                  "GRPC_CALL_REQUEST messageId={} authorization={} request={}",
-                  request.messageId(),
-                  harnessTokenPresent
-                      ? "Bearer "
-                          + LogSanitizer.maskSecret(mlAgentProperties.harnessGrpcAuthToken())
-                      : accessTokenPresent
-                          ? "Bearer " + LogSanitizer.maskSecret(request.accessToken())
-                          : "<none>",
-                  toJson(protoRequest));
               ChatAgentGrpc.ChatAgentStub stub =
                   (accessTokenPresent || harnessTokenPresent)
                       ? chatAgentStub.withCallCredentials(

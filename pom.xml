@@ -55,22 +55,30 @@
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-actuator</artifactId>
 		</dependency>
-		<!-- Read-only lookup of BFF-issued sessions in the shared Redis store
-		     (SessionAuthenticationWebFilter). Reactive (Lettuce), never blocking, to
-		     match this app's fully non-blocking WebFlux request pipeline. -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-data-redis-reactive</artifactId>
+			<artifactId>spring-boot-starter-security</artifactId>
+
 		</dependency>
-		<!-- Lets the autoconfigured ReactiveRedisConnectionFactory authenticate to Azure
-		     Cache for Redis via Entra ID/managed identity (spring.data.redis.azure.
-		     passwordless-enabled) instead of a static password — same mechanism
-		     FMC-PM-BFF uses against the same shared cache. No-op locally, where
-		     passwordless-enabled is false and a plain host/port/password is used. -->
 		<dependency>
-			<groupId>com.azure.spring</groupId>
-			<artifactId>spring-cloud-azure-starter-data-redis-lettuce</artifactId>
-			<version>7.4.0</version>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-data-jpa</artifactId>
+
+		</dependency>
+		<dependency>
+			<groupId>org.postgresql</groupId>
+			<artifactId>postgresql</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+		<dependency>
+			<groupId>com.nimbusds</groupId>
+			<artifactId>nimbus-jose-jwt</artifactId>
+			<version>10.9.1</version>
+		</dependency>
+		<dependency>
+			<groupId>com.h2database</groupId>
+			<artifactId>h2</artifactId>
+			<scope>test</scope>
 		</dependency>
 		<dependency>
 			<groupId>org.springdoc</groupId>

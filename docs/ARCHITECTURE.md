@@ -1,38 +1,8 @@
-# Architecture
+# Policy Manager architecture
 
 ## Scope
 
-This service is a **stateless, non-blocking (Spring WebFlux/Reactor)** integration
-and orchestration layer between the Policy Manager chatbot capability and the external
-ML/AI Agent:
-
-```
-Frontend → Java Chat Orchestrator → ML Agent → Java Chat Orchestrator → SSE → Frontend
-```
-
-It validates each request, propagates tenant/user/correlation/trace metadata,
-calls the ML Agent through a circuit breaker + bulkhead + bounded retry + declarative
-timeouts, and streams the response back. It does **not** implement a chatbot UI, an ML
-model, prompt engineering, or ML Agent internals — those are owned by other teams. It
-does **not own or persist conversation history** — every request is self-contained,
-and conversation memory (if any) is owned by the ML Agent or the frontend, never this
-backend. It does **not** introduce a database, Redis, Kafka, or any other persistence
-— nothing here needs one, and the brief that drove this iteration explicitly said not
-to add one "unless a future explicit requirement requires it."
-
-All ML functionality is behind
-[`MlAgentClient`](../src/main/java/com/pmbotservice/mlagent/MlAgentClient.java), with
-two implementations selected purely by configuration
-(`@ConditionalOnProperty(ml-agent.mode)`, never a runtime `if/else`):
-[`MockMlAgentClient`](../src/main/java/com/pmbotservice/mlagent/MockMlAgentClient.java)
-(default) and
-[`GrpcMlAgentClient`](../src/main/java/com/pmbotservice/mlagent/GrpcMlAgentClient.java)
-(real, gRPC-based — service-to-service traffic between two internal services, so gRPC
-was chosen over the originally integrated HTTP+SSE transport; see §6/§7). This is the
-second time the thing behind `MlAgentClient` has changed (placeholder → real HTTP →
-gRPC) without `ChatOrchestrationService`, `ChatController`, or the frontend-facing SSE
-contract needing to change at all — proof the abstraction boundary was drawn in the
-right place.
+WebFlux streams chat turns through the configured gRPC or mock agent. PostgreSQL holds tenant and account data. The service keeps conversation history in the request only. See [deployment and authentication](../README.md) for the API contract, configuration and database prerequisites.
 
 ## 1. Spring MVC vs WebFlux — superseded decision
 
@@ -59,15 +29,12 @@ rewrite from zero.
 ```
 Frontend (curl/Swagger)
    │  POST /api/v1/chat/messages   (Accept: text/event-stream)
-   │  Headers: X-Tenant-Id (required), X-Org-Id (optional)
-   │  Body: { history?, requestId?, operatorId?, policyContext?, message }   (unknown fields ignored)
-   ▼
+   |  Headers: Authorization, tenant, optional X-Org-Id
+   |  JweFilter checks the encrypted token and current database membership.
+   |  ScopePolicy verifies the requested tenant UUID.
+   |  Authentication failures return JSON before streaming.
 ChatController
-   → Bean Validation (WebExchangeBindException → 400, pre-stream — the only way a
-   │   request fails before the SSE response commits at 200)
-   → resolves RequestContext (tenant/organization from headers, user/correlationId)
-   │   — missing/blank X-Tenant-Id → ResponseStatusException(400)
-   │   → also pre-stream, same VALIDATION_ERROR shape as a bad body field
+   |  Validate chat body and resolve the verified RequestContext.
    → returns Flux<ServerSentEvent<Object>> — Spring subscribes and writes as elements arrive
    ▼
 ChatOrchestrationService (fully reactive — no thread, no blocking call, anywhere here)
@@ -155,21 +122,7 @@ own `HistoryTurn` (`role`/`content`) is a stable internal/DTO shape, not the wir
 format — `GrpcMlAgentClient#toConversationTurn` translates `role == "user"` into a
 user turn and anything else into an agent turn.
 
-`requestContext.organization` is sourced from the optional `X-Org-Id` request
-header (`RequestContextResolver` → `RequestContext.organization` → `MlAgentRequest
-.organization`), forwarded to the ML Agent as-is only when sent (missing or blank →
-`null`, left unset on the request) — this backend does not look it up,
-validate it against `SessionContext.organizations` (a list, in `BFF_SESSION` mode), or
-otherwise interpret it. `requestContext
-.agentSessionId` reuses the caller's optional `requestId` (a loose grouping hint, per
-the contract's own "groups related requests for tracing and metrics" — it carries no
-server-side state); `requestContext.requestId` is this backend's *own* correlation id
-(from `X-Correlation-Id`/generated), not the caller's `requestId` field, despite the
-similarly-named fields on both sides. `operator_id` (the PM contract's "authenticated
-operator, populated by the backend") is the optional `operatorId` body field, forwarded
-as-is only when sent — never defaulted, and never filled from `X-User-Id` or the BFF
-session. Like every field the ML Agent contract asks for, the frontend supplies it and
-this backend only relays it.
+The service fills `requestContext.tenant` from verified membership. It forwards the first `X-Org-Id` value as `requestContext.organization` when nonblank. This is unverified chat metadata. `requestContext.agentSessionId` uses the optional request ID as a tracing hint. The optional `operatorId` is caller-supplied business metadata and must never authorize downstream access.
 
 `policy_context` (the nested `AskPolicyManagerRequest.PolicyContext`: `string
 policy_set_id` (1)) comes from the optional `policyContext` body object (`PolicyContext`
@@ -332,13 +285,8 @@ What this drop changed:
 
 Other notes:
 
-- **Operator identity:** `operator_id` is forwarded as-is from the frontend's optional
-  `operatorId` body field. The contract calls it the "authenticated operator, populated
-  by the backend", so the frontend must send the authenticated operator's id; this
-  backend does not derive or check it.
-- **No conversation id, continuation or context token** in the proto: `history` is the only
-  resumption mechanism, and the access token travels as `authorization: Bearer` call
-  metadata.
+- The agent receives caller-supplied `operatorId` as metadata. Authorization uses the verified account and scope.
+- Conversation resumption uses `history`. The frontend token stays within this service.
 - **No status for a purely informational answer** — every successful turn must carry
   one of the six statuses.
 
@@ -376,20 +324,9 @@ No repository/persistence layer anywhere in this diagram — there is none.
 
 ## 4. API Surface & the pre-stream/in-stream error boundary
 
-One endpoint: `POST /api/v1/chat/messages`. `tenantId`/`organization` travel as the
-`X-Tenant-Id` (required) / `X-Org-Id` (optional) request headers; `message`/`history`/
-`requestId`/`policyContext` travel in the request body — there is no backend-owned
-resource to nest a path segment under. Unknown body fields are ignored, not rejected.
-`history` is optional (omit or send empty to
-start a new conversation, resend the growing transcript to continue one); this backend
-never stores, assembles, or interprets it.
-
-The one architectural line that matters here: **Bean Validation and header presence
-checks are the only things that can produce a non-200 HTTP status.** A missing/blank
-`X-Tenant-Id` is rejected via `ResponseStatusException(400)` from
-`RequestContextResolver`, mapped by `GlobalExceptionHandler` to the same
-`VALIDATION_ERROR` shape as a Bean Validation failure. Once `ChatOrchestrationService`
-returns its `Flux`, Spring commits the response at 200/`text/event-stream` as soon as
+The public sign-in and protected chat endpoints share the configured API prefix.
+Authorization and body validation run before Spring commits the response.
+Once ChatOrchestrationService returns its `Flux`, Spring commits the response at 200/`text/event-stream` as soon as
 it starts writing — there is no way to change the status after that. So every failure that can
 occur once the ML Agent call has actually begun (timeout, circuit-breaker-open,
 bulkhead-full, retry-exhausted, transport failure) is deliberately funneled through
@@ -705,7 +642,7 @@ introduced carelessly.
 is a `WebFilter`: accept-or-generate the correlation ID, echo it on the response
 header, and write it into the Reactor `Context` via `.contextWrite(...)` around
 `chain.filter(exchange)`. `tenantId` is added to the same `Context` once it has been
-resolved from the request headers, at the top of `ChatOrchestrationService.streamMessage`.
+verified against membership, at the top of `ChatOrchestrationService.streamMessage`.
 
 Getting those `Context` values to actually show up in MDC on whatever thread happens
 to be running at log time — without an unsafe shared `ThreadLocal` — is exactly what
@@ -753,46 +690,7 @@ concurrency, even by accident.
 
 ## 12. Logging
 
-SLF4J + Logback, color-coded console pattern (see README). MDC keys
-`correlationId`/`tenantId`/`traceId`/`spanId` appear on every log line for one
-chatbot interaction (§11). `RequestLoggingFilter` (ordered right after
-`CorrelationIdFilter`, inside its Reactor context) brackets each API request with
-`HTTP_REQUEST_RECEIVED`/`HTTP_REQUEST_COMPLETED`. Each component then logs its own step.
-
-Every API request is logged at each step, at INFO for normal progress, WARN for an
-expected rejection or degraded path, and ERROR for a failure. There are **no DEBUG or
-TRACE statements**, so the default `com.pmbotservice` level is `INFO`
-(`LOG_LEVEL_COM_PMBOTSERVICE`; set `WARN` to see only problems). Actuator, Swagger UI,
-and OpenAPI paths are not request-logged, so health probes don't bury real traffic.
-
-Filter by correlation ID to get one request's whole trail. Send
-`X-Correlation-Id: <id>`, or read the one echoed on the response, then
-`grep "corrId=<id>"`. A chat request logs, in order: `HTTP_REQUEST_RECEIVED` →
-(`BFF_SESSION`) `AUTH_CHECK_STARTED`, `REDIS_SESSION_LOOKUP_STARTED`,
-`REDIS_SESSION_RECORD_FOUND`/`_PARSED`, `AUTH_SUCCEEDED` → `REQUEST_CONTEXT_RESOLVED` →
-`CHAT_REQUEST_RECEIVED` → `GRPC_CALL_STARTED` (target host:port) or
-`MOCK_ML_AGENT_CALL_STARTED` → `ML_REQUEST_STARTED` → `ML_STREAM_STARTED` →
-`ML_EVENT_TOOL_CALL`/`_TOOL_RESULT`/`_PAYLOAD` (payload type, change type, whether a
-policy is present, condition-group count)/`_DONE`/`_ERROR` →
-`ML_STREAM_COMPLETED`
-(per-event-type counts; `chunk`/`ping` are counted rather than logged one by one) →
-`SSE_STREAM_COMPLETED` → `HTTP_REQUEST_COMPLETED` (status, duration).
-
-WARN/ERROR events: `AUTH_REJECTED`, `REDIS_SESSION_RECORD_NOT_FOUND`,
-`REDIS_SESSION_RECORD_INCOMPLETE`/`_UNPARSEABLE`, `REDIS_SESSION_LOOKUP_FAILED`
-(Redis endpoint, full cause chain, stack trace), `GRPC_CALL_FAILED` (gRPC status and
-description), `GRPC_EVENT_IGNORED`, `GRPC_PAYLOAD_CONTRACT_VIOLATION` (no recognised
-payload arm set),
-`ML_REQUEST_RETRY`, `ML_REQUEST_TIMEOUT`, `CIRCUIT_BREAKER_OPEN`,
-`CONCURRENCY_LIMIT_REACHED`, `ML_AGENT_REJECTED`, `ML_REQUEST_FAILED`,
-`SSE_SERVICE_ERROR_SENT`, `REQUEST_VALIDATION_FAILED`, `REQUEST_REJECTED`. At startup:
-`REDIS_SESSION_STORE_CONFIGURED`, then (in the background, non-fatal)
-`REDIS_SESSION_STORE_REACHABLE` or `REDIS_SESSION_STORE_UNREACHABLE` with the cause chain,
-and `ML_AGENT_GRPC_CHANNEL_CONFIGURED` or `ML_AGENT_MOCK_CONFIGURED`.
-
-Never logged: prompt, history, answer text, or generated policy JSON (only lengths and
-counts, since free text may contain personal data), access/refresh tokens, the Redis password, or the raw
-session ID (only masked by `LogSanitizer.maskSecret`, e.g. `****cdef(len=29)`).
+Correlation IDs link filter outcomes, sign-in and SSE lifecycle events. Authentication errors include categories only. Never enable HTTP request dumps or Hibernate parameter tracing in deployments handling real credentials.
 
 ## 13. Metrics
 
@@ -836,8 +734,7 @@ server type; pure configuration, no custom lifecycle code.
 
 ## 15. Validation, Sizing, DTO Boundaries
 
-`ChatRequest` (frontend-facing): unknown fields are ignored, not rejected; `tenantId`/`organization` are validated separately, as headers, by
-`RequestContextResolver`; the optional `policyContext` is `@Valid`-cascaded
+`ChatRequest` (frontend-facing): unknown fields are ignored, not rejected; `ScopePolicy` checks the tenant header and `RequestContextResolver` forwards optional `X-Org-Id`; the optional `policyContext` is `@Valid`-cascaded
 (`@Size(max=200)` on `policySetId`, blank normalized to `null`, otherwise passed through
 unchecked); the optional `effort` binds to the `Effort` enum, so an unknown value is a
 `400`; the optional
@@ -881,27 +778,15 @@ as-is — rejecting the whole answer would be this backend overriding the
 agent's response. `MlAgentMalformedResponseException` now covers only an event that cannot be rendered
 as JSON at all.
 
-## 17. Security Hardening (code-level; no gateway/infra here)
+## 17. Security and persistence
 
-- `RequestContextResolver` isolates "who is calling" behind an interface —
-  `HeaderBasedRequestContextResolver` (`X-User-Id` trust, `mode: NONE`) and
-  `SessionRequestContextResolver` (validated BFF session, `mode: BFF_SESSION`, §20)
-  are selected purely by `chatbot.security.mode`, with no controller/service change
-  either way — this was the placeholder-to-real-authentication seam anticipated from
-  the start, now actually exercised.
-- No stack trace, gRPC/channel internal detail, or hostname ever reaches a response
-  body — every error path funnels through `GlobalExceptionHandler` (pre-stream),
-  `SessionAuthenticationWebFilter`'s own fixed rejection messages (§20), or the fixed
-  `errorMessage` strings in `ChatOrchestrationServiceImpl#toErrorEvent` (in-stream).
-- Correlation IDs are logged; auth-adjacent header/cookie values are not — the
-  authentication flow logs only presence/length of the session cookie, never its value
-  or the session's `access_token`/`refresh_token` (§20). **Deliberate, temporary
-  exception**: `SessionDebugController` (§20) returns `accessToken`/`refreshToken` in
-  its HTTP response body by design — that's its entire purpose (verifying the Redis
-  lookup) — but still never logs them; remove that endpoint before this service is
-  exposed anywhere those response bodies could be captured/cached.
-- Content-type/body validation is WebFlux's own default behavior (confirmed, not
-  re-implemented).
+Spring Security selects the public chain only for the sign-in POST and documentation GETs. The second chain authenticates every other request. Both disable interactive login and session persistence. A no-op security context repository and request cache implement stateless security for WebFlux.
+
+`SigninService` queries all active users with the normalized username joined to their active tenants. The password must identify exactly one account. Ambiguous credentials return 401. Caller-supplied tenant values cannot select the account. BCrypt verification runs after the query. An unknown or inactive account triggers a dummy BCrypt comparison and the same generic 401 as a wrong password. Only verified credentials produce a fresh JWE. Authentication performs no database writes.
+
+`Tokens` accepts only the configured direct AES-256-GCM profile, checks the compact structure, authenticates the protected header and ciphertext, and validates identity, audience, issuer and time constraints. `Authenticator` reads a projection joining users and tenants. `ScopePolicy` validates the tenant header against verified membership. Each request gets a fresh reactive SecurityContext. The exchange carries a verified RequestContext into the existing chat pipeline. Blocking JPA and BCrypt work runs on bounded elastic workers.
+
+`DatabaseValidation` runs before the entity manager factory. JDBC metadata provides read-only availability checks. [Manual provisioning](provision.sql) is a separate administrative step.
 
 ## 18. Configuration Management
 
@@ -911,236 +796,3 @@ mandatory value fails application startup, never surfaces as a mysterious runtim
 failure on the first request. `ml-agent.mode: mock|grpc` selects the `MlAgentClient`
 bean via `@ConditionalOnProperty` on each implementation — orchestration code depends
 only on the interface, never a mode check.
-
-## 19. Package Structure
-
-```
-com.pmbotservice
- ├─ config/     MlAgentProperties, ResilienceProperties, ChatProperties,
- │               GrpcChannelConfig, ResilienceConfig, OpenApiConfig, CorsConfig
- ├─ context/    RequestContext, RequestContextResolver (interface),
- │               HeaderBasedRequestContextResolver (mode: NONE), RequestHeaders,
- │               CorrelationIdFilter (WebFilter), MdcContext
- ├─ security/   ChatbotSecurityMode, SecurityProperties, SessionContext,
- │               SessionStore (interface), JsonBlobSessionStore,
- │               SessionRequestContextResolver (mode: BFF_SESSION),
- │               SessionAuthenticationWebFilter, AuthRejectionReason,
- │               SecurityModeStartupLogger, RedisSessionConfig, RedisEndpoint,
- │               RedisConnectivityCheck
- ├─ web/
- │   ├─ controller/  ChatController, SessionDebugController (temporary, mode: BFF_SESSION)
- │   ├─ dto/         ChatRequest, PolicyContext, HistoryTurn, ErrorResponse,
- │   │               SessionDebugResponse
- │   └─ advice/      GlobalExceptionHandler
- ├─ service/    ChatOrchestrationService (interface), ChatOrchestrationServiceImpl,
- │               ChatMetrics
- ├─ mlagent/    MlAgentClient, MlAgentRequest, MockMlAgentClient, MockScenario,
- │               GrpcMlAgentClient
- │               (generated, in com.cmbotservice.mlagent.grpc.v1: ChatAgentGrpc,
- │               AskPolicyManagerRequest, AnswerEvent, AnswerPayload,
- │               PolicyManagerAnswerPayload (+ nested PolicyRecommendation,
- │               SimulationSummary), ProposedPolicy, ConditionGroup, Condition,
- │               ValueRange, PolicyAction, AgentRequestContext,
- │               ConversationTurn, Chunk, ToolCall, ToolResult, Done, Error, Ping)
- ├─ sse/        SseEvents (AnswerEvent → SSE, verbatim), SseEventType,
- │               ServiceErrorEvent
- └─ common/     ErrorCode, MlAgentException, MlAgentTimeoutException,
-                 MlAgentUnavailableException, MlAgentCommunicationException,
-                 MlAgentMalformedResponseException, MlAgentRejectedException,
-                 ConcurrencyLimitExceededException, LogSanitizer
-```
-
-No `domain/` or `repository/` package — there is no entity to model and nothing to
-persist. No standalone `InvalidChatRequestException` (present in some briefs'
-illustrative exception list) — Bean Validation (`WebExchangeBindException` → 400)
-already covers every concrete request-shape rule this service has; adding a second,
-behaviorally-identical type would be exactly the unnecessary abstraction the brief
-warned against.
-
-## 20. Authentication (BFF Session)
-
-**Threading constraint (Entra ID):** Spring Data Redis opens the shared Lettuce
-connection lazily and synchronously, inside the first subscription to a Redis command.
-With `spring.data.redis.azure.passwordless-enabled: true`, that connect calls
-`AzureRedisCredentials.getPassword()`, which fetches the token with `Mono.block()`.
-Reactor forbids blocking on WebFlux event-loop threads, so a lookup subscribed on
-`reactor-http-nio-*` failed with `IllegalStateException: block()/blockFirst()/blockLast()
-are blocking` (surfacing as "Unable to connect to Redis" and a 503). Plain-password
-Redis masked this: nothing called `block()`, though the connect still stalled the event
-loop. `JsonBlobSessionStore` therefore subscribes the Redis call on
-`Schedulers.boundedElastic()`, pinned by
-`JsonBlobSessionStoreTest#redisCall_isSubscribedOffTheEventLoop_...`.
-`RedisConnectivityCheck` opens the connection once at startup (also off the event loop)
-and logs `REDIS_SESSION_STORE_REACHABLE`/`_UNREACHABLE`.
-
-Per a documented flow (`docs/chatbot_auth_redis_lookup.png`) requiring this backend to
-validate an existing BFF-issued session rather than authenticate independently —
-read-only, against the same Redis instance FMC-PM-BFF uses. `chatbot.security.mode`
-(`NONE` | `BFF_SESSION`) is the master toggle; everything below only applies in
-`BFF_SESSION`. See README "Authentication" for the config table and a curl example of
-both modes.
-
-**Current scope is deliberately minimal, by explicit request, and narrower than the
-diagram**: `sessionId + tenant → Redis lookup → session found → extract accessToken →
-authenticated → proceed`. A record found at `session:<sessionId>:<tenant>` at all is
-trusted as authenticated — there is currently **no** fingerprint, CSRF, permission, or
-token-expiry validation, even though the diagram calls for all four and an earlier
-iteration of this feature implemented them. That richer logic was deliberately removed
-rather than left dormant/half-wired — see the git history for
-`SessionAuthenticationWebFilter`/`JsonBlobSessionStore` if it needs to come back, and
-reintroduce it as a deliberate scope decision rather than guessing at partial
-reinstatement.
-
-**Flow** (`SessionAuthenticationWebFilter`, ordered right after `CorrelationIdFilter`,
-scoped to only `POST /api/v1/chat/messages` — actuator/Swagger stay reachable
-unauthenticated, since a k8s prober has no session cookie):
-
-1. Extract the session cookie (`chatbot.security.session.cookie-name`) → `401` if
-   absent. Extract the tenant from the `chatbot.security.session.tenant-header-name`
-   header (default `X-Tenant-Id` — the same always-required header, reused rather than
-   a separate custom one) → `401` if absent — it's part of the Redis key itself.
-2. Look up `session:<sessionId>:<tenant>` in Redis via `SessionStore` (read-only) →
-   `401` if not found, `503` (default) or fail-open
-   (`chatbot.security.fail-open-on-redis-error`, local-dev only) if Redis itself is
-   unreachable. The stored value is `{context_json, access_token, refresh_token, fp}`;
-   `context_json` is itself a JSON *string*, parsed a second time for
-   `username`/`tenantId`. A blank `context_json`/`access_token` or missing `username`
-   is treated the same as "not found" (`JsonBlobSessionStore`) — this is basic parsing
-   correctness, not an authentication check.
-3. **Found at all ⇒ authenticated.** `SessionContext` (username, tenantId,
-   accessToken, refreshToken, contextJson, fingerprint — every envelope field carried
-   through unvalidated) is stored as an exchange attribute; `SessionRequestContextResolver`
-   (the `BFF_SESSION` `RequestContextResolver` implementation) reads it back out to
-   populate `RequestContext.userId`/`RequestContext.accessToken` — `ChatController`
-   needed zero changes, exactly as `RequestContextResolver`'s own Javadoc anticipated
-   (§17). `GrpcMlAgentClient` forwards a non-blank `accessToken` to the
-   orchestrator as `authorization: Bearer <token>` gRPC call metadata (per-call
-   `BearerTokenCallCredentials`; the protobuf request is unchanged). No token means no
-   `authorization` header. The token is never logged: every carrier's `toString()`
-   redacts it, and logs only show `accessTokenPresent=true|false`.
-4. CORS (`config/CorsConfig`, a standard Spring `CorsWebFilter`) applies in **every**
-   security mode and, by explicit request, **allows any origin** by default, with
-   credentials. Browsers reject `Access-Control-Allow-Origin: *` alongside cookies, so
-   this uses the origin *pattern* `*`, which echoes the caller's `Origin`. The filter is
-   ordered first, ahead of `SessionAuthenticationWebFilter`, so cookie-less `OPTIONS`
-   preflights are answered before auth could 401 them, and auth rejections (401/503)
-   still carry CORS headers. `X-Correlation-Id` is exposed to the frontend.
-   `chatbot.security.cors.allowed-origins` (`CORS_ALLOWED_ORIGINS`) narrows it to a list
-   of origins or patterns. **Trade-off accepted:** with every origin allowed and the
-   session cookie sent, any site a logged-in analyst visits can call this API as that
-   analyst (bounded in practice by the cookie's `SameSite` setting). Set
-   `CORS_ALLOWED_ORIGINS` wherever that matters.
-
-**Temporary verification endpoint**: `GET /api/v1/debug/session-lookup`
-(`SessionDebugController`, `docs/ARCHITECTURE.md` §19's `web/controller/` list) reuses
-the exact same `SessionStore.findSession(...)` call — deliberately, so there is exactly
-one Redis lookup implementation — to let the shared Redis lookup be verified directly
-from Swagger UI (session cookie as a `COOKIE`-in parameter, tenant as a header) without
-exercising the full chat flow. Returns the full raw envelope
-(`accessToken`/`refreshToken`/`contextJson`/`fingerprint`) on success, `401` if no
-record exists, `503` if Redis is unreachable. Only registered in `mode: BFF_SESSION`
-(same `@ConditionalOnProperty` `SessionStore` beans use). **Not part of this service's
-stable API** — it exists only to make the current, minimal Redis-lookup flow easy to
-manually verify, and should be removed once that's no longer needed.
-
-**Why rejections are written directly, not thrown**: a `WebFilter` runs upstream of
-`DispatcherHandler`, so an exception thrown here never reaches
-`@RestControllerAdvice` — it would fall through to Boot's generic default error
-page instead, a different JSON shape than the `ErrorResponse` contract every other
-error path already uses. `SessionAuthenticationWebFilter` builds and writes the
-`ErrorResponse` body itself for exactly this reason.
-
-**A real bug caught by its own tests**: the first version chained
-`.flatMap(session -> continueWithSession(...)).switchIfEmpty(...)`. Since
-`continueWithSession` returns `Mono<Void>`, which never emits a value even on
-success, `switchIfEmpty` fired on *every* request, re-running a `SESSION_NOT_FOUND`
-rejection after the response had already been committed — `UnsupportedOperationException`
-on the second header-write attempt. Fixed by converting emptiness to a real,
-distinguishable `Optional<SessionContext>` value before the `flatMap`, so
-`switchIfEmpty`'s ambiguity never arises. Caught immediately by
-`SessionAuthenticationWebFilterTest`, before it ever reached a running instance.
-
-**A second bug caught only by live verification, not by any unit test**: the filter's
-initial version had no path scoping at all, so it also rejected `/actuator/health`
-with 401 — invisible to `SessionAuthenticationWebFilterTest` (which builds its own
-exchanges directly) and to `ChatControllerAuthenticationTest` (which never happened
-to call actuator endpoints), only surfacing when a live health-check poll timed out.
-Fixed by exempting every path except `ApiPaths.CHAT_MESSAGES`.
-
-**A genuine Spring Boot 4 platform quirk, unrelated to this feature's own logic**:
-Boot 4.1.1's default Jackson autoconfiguration targets Jackson 3
-(`tools.jackson.*`) and does not provide a classic
-`com.fasterxml.jackson.databind.ObjectMapper` bean out of the box — nothing in this
-app had depended on one via DI since the gRPC migration (protobuf doesn't touch
-Jackson), so this was latent and invisible until this feature's constructor
-injection surfaced it. Fixed with an explicit `ObjectMapper` `@Bean`
-(`RedisSessionConfig`), configured to match Spring's own long-standing default
-(ISO-8601 instants) so a filter-written `ErrorResponse` body is indistinguishable
-from one `GlobalExceptionHandler` serializes.
-
-**A second platform quirk, found only once Azure Entra ID passwordless auth was
-wired in**: the Lettuce-based `RedisConnectionFactory` Boot autoconfigures actually
-implements *both* the blocking and reactive connection-factory interfaces — the
-`ReactiveRedisConnectionFactory` bean this feature depends on
-(`RedisSessionConfig#sessionRedisTemplate`) comes from `DataRedisAutoConfiguration`
-(the "blocking" one), not `DataRedisReactiveAutoConfiguration` (which only adds
-`ReactiveRedisTemplate`/`ReactiveStringRedisTemplate` *on top of* an already-existing
-factory bean, via its own `@ConditionalOnBean`). Excluding `DataRedisAutoConfiguration`
-— which an earlier version of this config did, on the assumption "blocking, therefore
-unneeded in a fully-reactive app" — silently left no connection factory bean at all.
-Only `DataRedisReactiveHealthContributorAutoConfiguration`/
-`DataRedisHealthContributorAutoConfiguration` are excluded now, for the same reason
-the ML Agent circuit breaker is kept out of the readiness group (§14): a downstream
-dependency's outage has its own explicit handling here (fail-open config / a `503`
-response) and shouldn't also flip this service's own health signal.
-
-**The Redis session key format and session envelope are now confirmed** (see
-`docs/chatbot_auth_redis_lookup.png`), resolving what an earlier iteration of this
-feature had flagged as genuinely unconfirmed: one JSON document per session at key
-`session:<sessionId>:<tenant>`, `{context_json, access_token, refresh_token, fp}` with
-`context_json` itself a JSON string. `JsonBlobSessionStore` implements exactly this
-behind the `SessionStore` interface (selected via `chatbot.security.redis.strategy`) —
-a structurally different real layout would still need a new implementation of that
-interface, not a rewrite of the filter. The diagram's separate CSRF-token key
-(`csrf:<sessionId>:<tenant>`), fingerprint check, `CHATBOT_`-permission filter, and
-JWT-expiry check are all real, previously-implemented pieces of that richer flow — not
-implemented *today* per the current scope decision (see above), not unconfirmed or
-forgotten.
-
-## Verified end-to-end
-
-Full test suite (82 tests: unit, `StepVerifier`/virtual-time, an in-process gRPC
-server (the gRPC analog of MockWebServer), a mocked Redis template
-(`JsonBlobSessionStoreTest`), and `RestTestClient` against a real random port —
-including a dedicated `ChatControllerAuthenticationTest` for `mode: BFF_SESSION`
-alongside the default-mode `ChatControllerTest`) green, including the ML Agent
-contract's request field mapping over gRPC (`history` translated into the `user`/
-`agent` oneof), every event type forwarded as the identical proto message and
-rendered as SSE with the agent's own event names and field names (`SseEventsTest`
-round-trips every one back through `JsonFormat.parser()`), the agent's `error` event
-and a contract-violating `payload` forwarded untouched, an unset-`oneof` event (and a
-legacy `generated_policy` field-8 event) ignored
-per the finalized contract, gRPC `Status.Code` → exception → `service_error` mapping,
-and `history` forwarded untouched (defaulting to an empty list, never `null`,
-when omitted), and every authentication rejection path (§20) plus its success path
-and both Redis-failure modes. Live curl verification: success/slow/error/empty/
-rejected scenarios; blank/missing-field validation → 400 (including a missing
-`X-Tenant-Id` header); circuit breaker forced open
-via repeated `trigger:error` → subsequent request rejected instantly with
-`CONCURRENCY_LIMIT_REACHED`, mock never re-invoked, `/actuator/health/readiness`
-stays UP throughout; mid-stream client disconnect → `SSE_CLIENT_CANCELLED` at INFO,
-zero ERROR-level noise; `/actuator/health`, `/actuator/health/{liveness,readiness}`,
-`/actuator/prometheus`, `/actuator/circuitbreakers` all reachable and correct; a
-`grep -rn "\.block()\|Thread.sleep" src/main/java` sanity check returns zero hits in
-production code; the `tenantId` MDC field populating correctly end-to-end after
-the `Hooks.enableAutomaticContextPropagation()` fix (§11) — re-verified with a fresh
-app start and real curl calls, not just the unit tests. App
-boot re-verified in both `ml-agent.mode: mock` (full chat flow works end-to-end) and
-`ml-agent.mode: grpc` (channel/stub beans construct cleanly; with no real agent
-running, a chat request correctly surfaces `ML_AGENT_UNAVAILABLE` rather than hanging
-or crashing — proving the gRPC error-mapping path end-to-end even without a live
-agent). Also re-verified live with `chatbot.security.mode: BFF_SESSION` and no real
-Redis running: `/actuator/health` stays fast (~70ms) and unauthenticated, while
-`POST /api/v1/chat/messages` without a session cookie correctly returns
-`401 {"errorCode":"UNAUTHENTICATED",...}` in the same `ErrorResponse` shape used
-everywhere else in this API.

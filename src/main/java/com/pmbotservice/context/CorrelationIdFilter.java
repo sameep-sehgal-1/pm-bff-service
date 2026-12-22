@@ -30,7 +30,7 @@ public class CorrelationIdFilter implements WebFilter {
   public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
     String correlationId =
         exchange.getRequest().getHeaders().getFirst(RequestHeaders.CORRELATION_ID);
-    if (!StringUtils.hasText(correlationId)) {
+    if (!StringUtils.hasText(correlationId) || !correlationId.matches("[A-Za-z0-9._:-]{1,100}")) {
       correlationId = UUID.randomUUID().toString();
     }
     exchange.getAttributes().put(CORRELATION_ID_ATTRIBUTE, correlationId);

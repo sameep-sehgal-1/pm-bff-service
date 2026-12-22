@@ -18,17 +18,13 @@ doc is the "what" — a reference you'd hand to a frontend developer or a new te
 └──────────┘                        └─────────────┘                      └───────────┘
 ```
 
-This backend never stores anything. It takes one message in, forwards it, and streams
-the ML Agent's answer straight back out, event for event, in the ML Agent's own format.
-It's a pass-through proxy, not a translator, a database, or a session manager. Every request is independent; **the only thing
-"remembered" between requests is whatever the frontend chooses to resend as `history`**
-(see §5, "continuing a conversation") — there is no token or id to save and echo back.
+The service authenticates each request using a JWE and PostgreSQL membership. It stores no chat transcript. Send prior turns as `history`. See [sign-in and credentials](../README.md#authentication).
 
 ## 2. Key terms (read this before the rest)
 
 | Term | What it means |
 |---|---|
-| `tenantId` | Which customer this request belongs to. Sent as the `X-Tenant-Id` request header, not a body field. |
+| `tenantId` | Which customer this request belongs to. Sent as the `tenant` request header, not a body field. |
 | `organization` | Which organization within that tenant this request belongs to. Sent as the optional `X-Org-Id` request header. |
 | `history` | The full conversation transcript so far, oldest turn first. This is the **only** way to continue a conversation — the ML Agent's contract has no session/continuation token at all. Resend the growing transcript on every follow-up message. |
 | `messageId` | A unique ID this backend generates per message, for tracing in logs. Not something the frontend sends; only appears in a `service_error` event (§6). |
@@ -52,19 +48,12 @@ Content-Type: application/json
 Accept: text/event-stream
 ```
 
-**Required headers:**
-
 | Header | Purpose |
 |---|---|
-| `X-Tenant-Id` | Which customer this request belongs to. Missing or blank → `400 VALIDATION_ERROR`, request never reaches the ML Agent. |
-
-**Optional headers:**
-
-| Header | Purpose |
-|---|---|
-| `X-Org-Id` | Which organization within that tenant. Forwarded to the ML Agent only if sent; missing or blank means no organization is forwarded. |
-| `X-User-Id` | The analyst's identity in local dev mode (`chatbot.security.mode: NONE`, a stand-in until real login is wired up) — used for logging only, never forwarded as `operator_id` (send `operatorId` in the body for that). In `BFF_SESSION` mode it's ignored; the session's `username` is used instead. |
-| `X-Correlation-Id` | Your own tracing ID — if you don't send one, this backend generates one and echoes it back on the response header. |
+| `Authorization` | Bearer followed by the sign-in token |
+| `tenant` | Tenant UUID from sign-in |
+| `X-Org-Id` | Optional organization metadata forwarded to the agent |
+| `X-Correlation-Id` | Optional request tracing ID |
 
 **Request body:**
 
@@ -107,7 +96,7 @@ mapping if something looks wrong end-to-end:
 ```json
 {
   "requestContext": {
-    "tenant": "tenant-42",
+    "tenant": "a38e0adb-a032-44ee-940a-c6df54c9efae",
     "organization": "org-7",
     "agentSessionId": "req-a1b2c3",
     "requestId": "<this backend's own correlation id>"
@@ -124,11 +113,11 @@ mapping if something looks wrong end-to-end:
 
 | Your field | Becomes | Notes |
 |---|---|---|
-| `X-Tenant-Id` (header) | `requestContext.tenant` | Passed straight through. |
-| `X-Org-Id` (header) | `requestContext.organization` | Only if you send it — left unset otherwise. Passed straight through — not looked up or validated against anything server-side. |
+| `tenant` (header) | `requestContext.tenant` | Verified tenant UUID. |
+| `X-Org-Id` (header) | `requestContext.organization` | Forwarded as supplied when nonblank. |
 | `requestId` | `requestContext.agentSessionId` | Reused as the closest thing this backend has to a request-grouping id; blank if you didn't send one. |
 | — | `requestContext.requestId` | This backend's own internal correlation id (from `X-Correlation-Id` or generated) — **not** your `requestId` field, despite the similar name. |
-| `operatorId` | `operatorId` | Passed straight through, only if you send it — left unset otherwise. Never defaulted, never filled from `X-User-Id` or the BFF session. |
+| `operatorId` | `operatorId` | Passed straight through, only if you send it — left unset otherwise. Never used for authorization. |
 | `message` | `prompt` | Untouched. |
 | `policyContext.policySetId` | `policyContext.policySetId` | Copied as-is; left empty if you didn't send it (no defaults). Omit `policyContext` entirely and it's left unset on the wire. |
 | `effort` | `effort` | Copied as-is; omitted means `EFFORT_UNSPECIFIED` (the agent's default model). |
@@ -315,7 +304,7 @@ Every stream ends with exactly one of `done`, `error`, or `service_error`.
 ```bash
 curl -N -X POST http://localhost:8081/back-office-ai-pm/api/v1/chat/messages \
   -H "Content-Type: application/json" -H "Accept: text/event-stream" \
-  -H "X-Tenant-Id: tenant-42" -H "X-Org-Id: org-7" \
+  -H "Authorization: Bearer $TOKEN" -H "tenant: $TENANT" -H "X-Org-Id: $ORG" \
   -d '{"message":"Recommend a policy for missed fraud and compare it with our current policies.","policyContext":{"policySetId":"baseline-01"},"effort":"EFFORT_HIGH"}'
 ```
 
@@ -381,7 +370,7 @@ for you.
 ```bash
 curl -N -X POST http://localhost:8081/back-office-ai-pm/api/v1/chat/messages \
   -H "Content-Type: application/json" -H "Accept: text/event-stream" \
-  -H "X-Tenant-Id: tenant-42" -H "X-Org-Id: org-7" \
+  -H "Authorization: Bearer $TOKEN" -H "tenant: $TENANT" -H "X-Org-Id: $ORG" \
   -d '{"history":[{"role":"user","content":"Recommend a policy for missed fraud and compare it with our current policies."},{"role":"assistant","content":"Missed fraud in the selected period clusters on high-value mobile payments from new devices..."}],"policyContext":{"policySetId":"baseline-01"},"message":"How many of the current policies apply to mobile?"}'
 ```
 
@@ -405,8 +394,7 @@ data:{"done":{"stop_reason":"STOP_REASON_COMPLETED","latency_ms":"900","tokens_i
 
 Once streaming has started, this backend never returns an HTTP error status, so the
 frontend should always watch for the two terminal failure events rather than expecting
-an HTTP status code mid-stream. (A request that's invalid up front, such as a missing
-`X-Tenant-Id` or a blank `message`, is still rejected with a plain HTTP `400`, before any SSE.)
+an HTTP status code mid-stream. Before streaming, an invalid body returns 400, invalid authentication returns 401 and a missing or incorrect tenant returns 403.
 
 **`error` — the ML Agent's own model-level failure**, forwarded exactly as sent:
 
@@ -473,7 +461,7 @@ Agent integration.
 ```text
 FRONTEND SENDS               THIS BACKEND FORWARDS              ML AGENT RETURNS  ═══▶  FRONTEND RECEIVES (unchanged)
 ─────────────────            ────────────────────────────       ─────────────────       ─────────────────────────────
-X-Tenant-Id (header)  ───▶  requestContext.tenant               chunk              ═══▶  event:chunk        {"chunk":{...}}
+tenant (header)  ───▶  requestContext.tenant               chunk              ═══▶  event:chunk        {"chunk":{...}}
 X-Org-Id (header)     ───▶  requestContext.organization         tool_call          ═══▶  event:tool_call    {"tool_call":{...}}
 history               ───▶  history (role/content ─▶ user/agent) tool_result       ═══▶  event:tool_result  {"tool_result":{...}}
 message               ───▶  prompt                              payload            ═══▶  event:payload      {"payload":{...}}

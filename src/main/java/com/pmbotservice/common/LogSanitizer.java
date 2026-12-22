@@ -35,12 +35,7 @@ public final class LogSanitizer {
         + ")";
   }
 
-  /**
-   * One line naming every exception in the cause chain, outermost first — e.g. {@code
-   * RedisConnectionFailureException: Unable to connect to Redis -> RedisConnectionException: Unable
-   * to connect to localhost/127.0.0.1:6379 -> ConnectException: Connection refused}. The innermost
-   * entry is usually the real reason (refused, timed out, DNS, TLS handshake, auth).
-   */
+  /** Summarizes the cause chain for downstream transport diagnostics. */
   public static String causeChain(Throwable ex) {
     StringBuilder chain = new StringBuilder();
     Throwable current = ex;

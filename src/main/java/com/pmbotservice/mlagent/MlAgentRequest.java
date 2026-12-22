@@ -27,10 +27,7 @@ import java.util.List;
  * when the caller sent none. {@code effort} is the contract's {@code Effort} value name (e.g.
  * {@code "EFFORT_HIGH"}), or {@code null} for the agent's default model.
  *
- * <p>{@code accessToken} is the caller's BFF-issued token ({@code null} when the request isn't
- * authenticated). It is never part of the protobuf request — {@code GrpcMlAgentClient} sends it
- * only as {@code authorization} call metadata — and {@link #toString()} redacts it so it can't
- * reach a log line by accident.
+ * <p>Optional downstream credentials are independent of the frontend JWE.
  */
 public record MlAgentRequest(
     String tenantId,

@@ -142,8 +142,8 @@ public class ChatController {
                     message, the response, or any conversation history — nothing here persists \
                     between requests.
 
-                    The `X-Tenant-Id` request header and the body's `message` are required; the \
-                    `X-Org-Id` header, `operatorId`, `policyContext`, `effort`, `requestId` and \
+                    Bearer JWE, tenant UUID and message are required. X-Org-Id is optional. \
+                    `operatorId`, `policyContext`, `effort`, `requestId` and \
                     `history` are optional. Every field the ML Agent asks for comes from this body \
                     and is forwarded as-is: `operatorId` becomes `operator_id`, \
                     `policyContext.policySetId` becomes `policy_context.policy_set_id`, and `effort` \
@@ -219,9 +219,9 @@ public class ChatController {
                     curl -N -X POST "http://localhost:8081/back-office-ai-pm/api/v1/chat/messages" \\
                       -H "Content-Type: application/json" \\
                       -H "Accept: text/event-stream" \\
-                      -H "X-User-Id: analyst-1" \\
-                      -H "X-Tenant-Id: tenant-123" \\
-                      -H "X-Org-Id: org-123" \\
+                      -H "Authorization: Bearer $TOKEN" \\
+                      -H "tenant: $TENANT" \\
+                      -H "X-Org-Id: $ORG" \\
                       -d '{"operatorId":"analyst-1","message":"Recommend a policy for missed fraud and compare it with our current policies.","policyContext":{"policySetId":"baseline-01"},"effort":"EFFORT_HIGH"}'
                     ```
                     """)
@@ -260,9 +260,7 @@ public class ChatController {
               }))
   @ApiResponse(
       responseCode = "400",
-      description =
-          "Validation error (e.g. blank/missing X-Tenant-Id or message, or an oversized"
-              + " field)",
+      description = "Validation error (e.g. blank/missing message, or an oversized" + " field)",
       content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
   public Flux<ServerSentEvent<Object>> sendMessage(
       @RequestBody @Valid ChatRequest request, ServerWebExchange exchange) {

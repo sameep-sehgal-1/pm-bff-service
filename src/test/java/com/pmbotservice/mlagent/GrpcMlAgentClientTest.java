@@ -31,7 +31,6 @@ import com.pmbotservice.common.ErrorCode;
 import com.pmbotservice.common.MlAgentRejectedException;
 import com.pmbotservice.common.MlAgentUnavailableException;
 import com.pmbotservice.context.RequestContext;
-import com.pmbotservice.security.SessionContext;
 import io.grpc.ManagedChannel;
 import io.grpc.Metadata;
 import io.grpc.Server;
@@ -783,10 +782,6 @@ class GrpcMlAgentClientTest {
     assertThat(new RequestContext("tenant-1", "org-1", "alice", "corr-1", TOKEN).toString())
         .doesNotContain(TOKEN)
         .contains("accessTokenPresent=true");
-    assertThat(
-            new SessionContext("alice", "tenant-1", TOKEN, "refresh-secret", "{}", "fp").toString())
-        .doesNotContain(TOKEN)
-        .doesNotContain("refresh-secret");
   }
 
   @ParameterizedTest

@@ -10,10 +10,10 @@ import java.util.List;
  * The single request shape for this stateless orchestrator: everything the ML Agent needs for one
  * message, self-contained. There is nothing to look up server-side — {@code history} is just
  * forwarded, not validated against any stored record. {@code tenantId}/{@code organization} are
- * <b>not</b> here — the frontend sends those as the {@code X-Tenant-Id}/{@code X-Org-Id} request
- * headers instead (see {@code RequestContextResolver}), not the body. Every other field the ML
- * Agent contract asks for ({@code operator_id}, {@code policy_context}, {@code effort}) is taken
- * from this body and forwarded as-is — this backend derives none of them.
+ * <b>not</b> here — the frontend sends those as the {@code tenant}/{@code X-Org-Id} request headers
+ * instead (see {@code RequestContextResolver}), not the body. Every other field the ML Agent
+ * contract asks for ({@code operator_id}, {@code policy_context}, {@code effort}) is taken from
+ * this body and forwarded as-is — this backend derives none of them.
  */
 public record ChatRequest(
     @Size(max = 50, message = "history must contain at most 50 turns")
@@ -40,7 +40,7 @@ public record ChatRequest(
             description =
                 "Optional identifier of the authenticated operator making the request, forwarded"
                     + " as-is to the ML Agent (operator_id), only when sent. Never defaulted, and"
-                    + " never filled from the X-User-Id header or the BFF session.",
+                    + " never used to authorize a request.",
             example = "458272",
             requiredMode = Schema.RequiredMode.NOT_REQUIRED)
         String operatorId,

@@ -5,7 +5,6 @@ import java.time.Instant;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Component;
@@ -31,8 +30,6 @@ import reactor.core.publisher.SignalType;
 @Slf4j
 public class RequestLoggingFilter implements WebFilter {
 
-  private static final String SESSION_COOKIE = "SESSION";
-
   @Override
   public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
     ServerHttpRequest request = exchange.getRequest();
@@ -44,19 +41,7 @@ public class RequestLoggingFilter implements WebFilter {
     return Mono.defer(
         () -> {
           Instant start = Instant.now();
-          log.info(
-              "HTTP_REQUEST_RECEIVED method={} path={} origin={} tenantHeader={} orgHeader={}"
-                  + " userHeader={} sessionCookiePresent={} remote={}",
-              method,
-              path,
-              headerOrAbsent(request, HttpHeaders.ORIGIN),
-              headerOrAbsent(request, RequestHeaders.TENANT_ID),
-              headerOrAbsent(request, RequestHeaders.ORGANIZATION_ID),
-              headerOrAbsent(request, RequestHeaders.USER_ID),
-              request.getCookies().getFirst(SESSION_COOKIE) != null,
-              request.getRemoteAddress() == null
-                  ? "unknown"
-                  : request.getRemoteAddress().getAddress().getHostAddress());
+          log.info("HTTP_REQUEST_RECEIVED method={} path={}", method, path);
           return chain
               .filter(exchange)
               .doFinally(signal -> logCompletion(exchange, method, path, signal, start));
@@ -99,12 +84,6 @@ public class RequestLoggingFilter implements WebFilter {
           outcome,
           durationMs);
     }
-  }
-
-  /** Tenant/org/user ids are identifiers, not credentials — logged as-is to aid tracing. */
-  private static String headerOrAbsent(ServerHttpRequest request, String name) {
-    String value = request.getHeaders().getFirst(name);
-    return value == null || value.isBlank() ? "<absent>" : value;
   }
 
   private static boolean isInfrastructurePath(String path) {

@@ -51,11 +51,12 @@ ENV JAVA_OPTS=""
 # Every property in application.yml is overridable via Spring Boot's relaxed env-var
 # binding — no code/image change needed to point this at real infrastructure, e.g.:
 #   -e ML_AGENT_MODE=grpc -e ML_AGENT_GRPC_HOST=ml-agent -e ML_AGENT_GRPC_PORT=9090
-#   -e CHATBOT_SECURITY_MODE=BFF_SESSION -e CHATBOT_SECURITY_REDIS_HOST=redis
+# Inject database and JWE secrets at runtime through the deployment secret store.
 # See README.md's "Configuration" and "Authentication" sections for the full property list.
 
+# HTTP responsiveness only. Actuator itself requires authentication.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=30s --retries=3 \
-    CMD curl -fsS "http://localhost:${SERVER_PORT:-8081}/actuator/health/liveness" || exit 1
+    CMD test "$(curl -sS -o /dev/null -w '%{http_code}' "http://localhost:${SERVER_PORT:-8081}${CONTEXT_PATH:-}/actuator/health/liveness")" = 401 || exit 1
 
 # `exec`, not a bare shell command, so `java` runs as PID 1 and receives SIGTERM
 # directly — required for spring.lifecycle's graceful shutdown (server.shutdown:

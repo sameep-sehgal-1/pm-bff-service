@@ -32,7 +32,13 @@ import org.springframework.test.web.servlet.client.RestTestClient;
  * the right binding.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class ChatControllerTest {
+class ChatControllerTest extends com.pmbotservice.TestDatabase {
+  private String authorization;
+  private static final String SIGNIN = "/back-office-ai-pm/api/v1/signin";
+  private static final String CHAT = "/back-office-ai-pm/api/v1/chat/messages";
+  @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
+  private String username;
+  private String password;
 
   @LocalServerPort private int port;
 
@@ -46,6 +52,40 @@ class ChatControllerTest {
     // The breaker is a context-wide singleton: a failure-scenario test (each failed
     // attempt, retries included, counts toward it) must not open it for the next test.
     mlAgentCircuitBreaker.reset();
+    username = "user" + java.util.UUID.randomUUID();
+    password = java.util.UUID.randomUUID().toString();
+    String hash =
+        new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(10).encode(password);
+    jdbc.update(
+        "insert into core.users (user_id,tenant_id,username,password_hash,status,created_at,updated_at) values (?,?,?,?,'ACTIVE',now(),now())",
+        java.util.UUID.randomUUID(),
+        java.util.UUID.fromString(TENANT),
+        username,
+        hash);
+    var response =
+        restTestClient
+            .post()
+            .uri(SIGNIN)
+            .body(Map.of("username", username, "password", password, "tenant", "untrusted"))
+            .exchange()
+            .expectStatus()
+            .isOk()
+            .expectBody()
+            .jsonPath("$.username")
+            .isEqualTo(username)
+            .jsonPath("$.passwordHash")
+            .doesNotExist()
+            .jsonPath("$.tenantName")
+            .isEqualTo("Test bank")
+            .jsonPath("$.tenantId")
+            .isEqualTo(TENANT)
+            .returnResult();
+    authorization =
+        "Bearer "
+            + new tools.jackson.databind.ObjectMapper()
+                .readTree(response.getResponseBody())
+                .get("token")
+                .asString();
   }
 
   @Test
@@ -53,9 +93,10 @@ class ChatControllerTest {
     restTestClient
         .post()
         .uri("/back-office-ai-pm/api/v1/chat/messages")
+        .header("Authorization", authorization)
+        .header("tenant", TENANT)
+        .header("X-Org-Id", "org-1")
         .header(RequestHeaders.CORRELATION_ID, "test-corr-abc")
-        .header(RequestHeaders.TENANT_ID, "tenant-1")
-        .header(RequestHeaders.ORGANIZATION_ID, "org-1")
         .contentType(MediaType.APPLICATION_JSON)
         .accept(MediaType.TEXT_EVENT_STREAM)
         .body(Map.of("message", "Give me an overview of the active policies"))
@@ -96,8 +137,9 @@ class ChatControllerTest {
     restTestClient
         .post()
         .uri("/back-office-ai-pm/api/v1/chat/messages")
-        .header(RequestHeaders.TENANT_ID, "tenant-1")
-        .header(RequestHeaders.ORGANIZATION_ID, "org-1")
+        .header("Authorization", authorization)
+        .header("tenant", TENANT)
+        .header("X-Org-Id", "org-1")
         .contentType(MediaType.APPLICATION_JSON)
         .accept(MediaType.TEXT_EVENT_STREAM)
         .body(Map.of("message", "Give me an overview of the active policies"))
@@ -151,8 +193,9 @@ class ChatControllerTest {
     restTestClient
         .post()
         .uri("/back-office-ai-pm/api/v1/chat/messages")
-        .header(RequestHeaders.TENANT_ID, "tenant-1")
-        .header(RequestHeaders.ORGANIZATION_ID, "org-1")
+        .header("Authorization", authorization)
+        .header("tenant", TENANT)
+        .header("X-Org-Id", "org-1")
         .contentType(MediaType.APPLICATION_JSON)
         .accept(MediaType.TEXT_EVENT_STREAM)
         .body(
@@ -179,8 +222,9 @@ class ChatControllerTest {
     restTestClient
         .post()
         .uri("/back-office-ai-pm/api/v1/chat/messages")
-        .header(RequestHeaders.TENANT_ID, "tenant-1")
-        .header(RequestHeaders.ORGANIZATION_ID, "org-1")
+        .header("Authorization", authorization)
+        .header("tenant", TENANT)
+        .header("X-Org-Id", "org-1")
         .contentType(MediaType.APPLICATION_JSON)
         .accept(MediaType.TEXT_EVENT_STREAM)
         .body(
@@ -205,8 +249,9 @@ class ChatControllerTest {
     restTestClient
         .post()
         .uri("/back-office-ai-pm/api/v1/chat/messages")
-        .header(RequestHeaders.TENANT_ID, "tenant-1")
-        .header(RequestHeaders.ORGANIZATION_ID, "org-1")
+        .header("Authorization", authorization)
+        .header("tenant", TENANT)
+        .header("X-Org-Id", "org-1")
         .contentType(MediaType.APPLICATION_JSON)
         .body(Map.of("message", ""))
         .exchange()
@@ -222,8 +267,9 @@ class ChatControllerTest {
     restTestClient
         .post()
         .uri("/back-office-ai-pm/api/v1/chat/messages")
-        .header(RequestHeaders.TENANT_ID, "tenant-1")
-        .header(RequestHeaders.ORGANIZATION_ID, "org-1")
+        .header("Authorization", authorization)
+        .header("tenant", TENANT)
+        .header("X-Org-Id", "org-1")
         .contentType(MediaType.APPLICATION_JSON)
         .accept(MediaType.TEXT_EVENT_STREAM)
         .body(
@@ -255,7 +301,9 @@ class ChatControllerTest {
     restTestClient
         .post()
         .uri("/back-office-ai-pm/api/v1/chat/messages")
-        .header(RequestHeaders.TENANT_ID, "tenant-1")
+        .header("Authorization", authorization)
+        .header("tenant", TENANT)
+        .header("X-Org-Id", "org-1")
         .contentType(MediaType.APPLICATION_JSON)
         .body(Map.of("message", "hello", "effort", "EFFORT_ULTRA"))
         .exchange()
@@ -268,7 +316,9 @@ class ChatControllerTest {
     restTestClient
         .post()
         .uri("/back-office-ai-pm/api/v1/chat/messages")
-        .header(RequestHeaders.TENANT_ID, "tenant-1")
+        .header("Authorization", authorization)
+        .header("tenant", TENANT)
+        .header("X-Org-Id", "org-1")
         .contentType(MediaType.APPLICATION_JSON)
         .accept(MediaType.TEXT_EVENT_STREAM)
         .body(Map.of("message", "How many policies are active? trigger:answer"))
@@ -288,7 +338,9 @@ class ChatControllerTest {
     restTestClient
         .post()
         .uri("/back-office-ai-pm/api/v1/chat/messages")
-        .header(RequestHeaders.TENANT_ID, "tenant-1")
+        .header("Authorization", authorization)
+        .header("tenant", TENANT)
+        .header("X-Org-Id", "org-1")
         .contentType(MediaType.APPLICATION_JSON)
         .body(Map.of("operatorId", "op-7", "message", "hello"))
         .exchange()
@@ -324,8 +376,9 @@ class ChatControllerTest {
     restTestClient
         .post()
         .uri("/back-office-ai-pm/api/v1/chat/messages")
-        .header(RequestHeaders.TENANT_ID, "tenant-1")
-        .header(RequestHeaders.ORGANIZATION_ID, "org-1")
+        .header("Authorization", authorization)
+        .header("tenant", TENANT)
+        .header("X-Org-Id", "org-1")
         .contentType(MediaType.APPLICATION_JSON)
         .body(Map.of("unknownField", "bad value!", "message", "hello"))
         .exchange()
@@ -334,29 +387,268 @@ class ChatControllerTest {
   }
 
   @Test
-  void missingTenantIdHeader_returns400ValidationError() {
+  void rejectsInvalidCredentialsAndScopes() {
+    restTestClient.post().uri(CHAT).exchange().expectStatus().isUnauthorized();
     restTestClient
         .post()
-        .uri("/back-office-ai-pm/api/v1/chat/messages")
-        .header(RequestHeaders.ORGANIZATION_ID, "org-1")
-        .contentType(MediaType.APPLICATION_JSON)
+        .uri(CHAT)
+        .header("Authorization", "Bearer abc")
+        .exchange()
+        .expectStatus()
+        .isUnauthorized();
+    restTestClient
+        .post()
+        .uri(CHAT)
+        .header("Authorization", authorization)
+        .header("tenant", TENANT)
         .body(Map.of("message", "hello"))
         .exchange()
         .expectStatus()
-        .isBadRequest()
-        .expectBody()
-        .jsonPath("$.errorCode")
-        .isEqualTo("VALIDATION_ERROR");
+        .isOk();
+    restTestClient
+        .post()
+        .uri(CHAT)
+        .header("Authorization", authorization)
+        .header("X-Org-Id", "org-1")
+        .exchange()
+        .expectStatus()
+        .isForbidden();
+    restTestClient
+        .post()
+        .uri(CHAT)
+        .header("Authorization", authorization)
+        .header("tenant", TENANT)
+        .header("X-Org-Id", "other")
+        .body(Map.of("message", "hello"))
+        .exchange()
+        .expectStatus()
+        .isOk();
+    restTestClient
+        .post()
+        .uri(CHAT)
+        .header("Authorization", authorization)
+        .header("tenant", java.util.UUID.randomUUID().toString())
+        .header("X-Org-Id", "org-1")
+        .exchange()
+        .expectStatus()
+        .isForbidden();
   }
 
   @Test
-  void missingOrganizationIdHeader_isAccepted() {
+  void signsInAcrossTenantsAndRejectsAmbiguousCredentials() {
+    var tenantId = java.util.UUID.randomUUID();
+    var code = tenantId.toString();
+    jdbc.update(
+        "insert into core.tenants (tenant_id,tenant_code,tenant_name,status,created_at) values (?,?,?,'ACTIVE',now())",
+        tenantId,
+        code,
+        "Other bank");
+    var otherPassword = java.util.UUID.randomUUID().toString();
+    var hash =
+        new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(10)
+            .encode(otherPassword);
+    jdbc.update(
+        "insert into core.users (user_id,tenant_id,username,password_hash,status,created_at,updated_at) values (?,?,?,?,'ACTIVE',now(),now())",
+        java.util.UUID.randomUUID(),
+        tenantId,
+        username,
+        hash);
+    var result =
+        restTestClient
+            .post()
+            .uri(SIGNIN)
+            .header("tenant", TENANT)
+            .body(Map.of("username", username, "password", otherPassword, "tenant", TENANT))
+            .exchange()
+            .expectStatus()
+            .isOk()
+            .expectBody()
+            .jsonPath("$.tenantName")
+            .isEqualTo("Other bank")
+            .jsonPath("$.tenantId")
+            .isEqualTo(code)
+            .returnResult();
+    String otherAuth =
+        "Bearer "
+            + new tools.jackson.databind.ObjectMapper()
+                .readTree(result.getResponseBody())
+                .get("token")
+                .asString();
     restTestClient
         .post()
-        .uri("/back-office-ai-pm/api/v1/chat/messages")
-        .header(RequestHeaders.TENANT_ID, "tenant-1")
-        .contentType(MediaType.APPLICATION_JSON)
+        .uri(CHAT)
+        .header("Authorization", otherAuth)
+        .header("tenant", code)
         .body(Map.of("message", "hello"))
+        .exchange()
+        .expectStatus()
+        .isOk();
+    restTestClient
+        .post()
+        .uri(CHAT)
+        .header("Authorization", otherAuth)
+        .header("tenant", TENANT)
+        .body(Map.of("message", "hello"))
+        .exchange()
+        .expectStatus()
+        .isForbidden();
+    restTestClient
+        .post()
+        .uri(SIGNIN)
+        .body(Map.of("username", username, "password", password))
+        .exchange()
+        .expectStatus()
+        .isOk()
+        .expectBody()
+        .jsonPath("$.tenantId")
+        .isEqualTo(TENANT);
+
+    jdbc.update("update core.tenants set status='DISABLED' where tenant_id=?", tenantId);
+    restTestClient
+        .post()
+        .uri(SIGNIN)
+        .body(Map.of("username", username, "password", otherPassword))
+        .exchange()
+        .expectStatus()
+        .isUnauthorized();
+    restTestClient
+        .post()
+        .uri(CHAT)
+        .header("Authorization", otherAuth)
+        .header("tenant", code)
+        .exchange()
+        .expectStatus()
+        .isUnauthorized();
+
+    jdbc.update("update core.tenants set status='ACTIVE' where tenant_id=?", tenantId);
+    jdbc.update(
+        "update core.users set password_hash=? where tenant_id=? and username=?",
+        new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(10).encode(password),
+        tenantId,
+        username);
+    restTestClient
+        .post()
+        .uri(SIGNIN)
+        .header("tenant", TENANT)
+        .body(Map.of("username", username, "password", password))
+        .exchange()
+        .expectStatus()
+        .isUnauthorized();
+  }
+
+  @Test
+  void invalidCredentialsAndRevocation() {
+    for (var body :
+        List.of(
+            Map.of("username", username, "password", "wrong"),
+            Map.of("username", "unknown-" + username, "password", password))) {
+      restTestClient
+          .post()
+          .uri(SIGNIN)
+          .body(body)
+          .exchange()
+          .expectStatus()
+          .isUnauthorized()
+          .expectBody()
+          .jsonPath("$.message")
+          .isEqualTo("Invalid username or password");
+    }
+    restTestClient
+        .post()
+        .uri(SIGNIN)
+        .body(Map.of("username", username, "password", ""))
+        .exchange()
+        .expectStatus()
+        .isBadRequest();
+    jdbc.update("update core.users set status='DISABLED' where username=?", username);
+    restTestClient
+        .post()
+        .uri(SIGNIN)
+        .body(Map.of("username", username, "password", password))
+        .exchange()
+        .expectStatus()
+        .isUnauthorized();
+    restTestClient
+        .post()
+        .uri(CHAT)
+        .header("Authorization", authorization)
+        .header("tenant", TENANT)
+        .header("X-Org-Id", "org-1")
+        .exchange()
+        .expectStatus()
+        .isUnauthorized();
+  }
+
+  @Test
+  void rejectsDuplicateScopeAndLegacyCookies() {
+    restTestClient
+        .post()
+        .uri(CHAT)
+        .header("Cookie", "SESSION=untrusted")
+        .header("tenant", TENANT)
+        .header("X-Org-Id", "org-1")
+        .exchange()
+        .expectStatus()
+        .isUnauthorized()
+        .expectBody()
+        .jsonPath("$.errorCode")
+        .isEqualTo("UNAUTHORIZED");
+    restTestClient
+        .post()
+        .uri(CHAT)
+        .header("Authorization", authorization)
+        .header("tenant", TENANT, "other")
+        .exchange()
+        .expectStatus()
+        .isForbidden()
+        .expectBody()
+        .jsonPath("$.errorCode")
+        .isEqualTo("FORBIDDEN");
+  }
+
+  @Test
+  void rejectsOversizeUtf8PasswordAndDoesNotEchoIt() {
+    String oversized = "\u00e9".repeat(40);
+    var result =
+        restTestClient
+            .post()
+            .uri(SIGNIN)
+            .body(Map.of("username", username, "password", oversized))
+            .exchange()
+            .expectStatus()
+            .isUnauthorized()
+            .expectBody()
+            .returnResult();
+    assertThat(new String(result.getResponseBody(), java.nio.charset.StandardCharsets.UTF_8))
+        .doesNotContain(oversized);
+  }
+
+  @Test
+  void publicDocumentationAndPreflight() {
+    restTestClient
+        .get()
+        .uri("/v3/api-docs")
+        .exchange()
+        .expectStatus()
+        .isOk()
+        .expectBody()
+        .jsonPath("$.components.securitySchemes.JWE.bearerFormat")
+        .isEqualTo("JWE")
+        .jsonPath("$.paths['/back-office-ai-pm/api/v1/signup']")
+        .doesNotExist()
+        .jsonPath("$.paths['" + SIGNIN + "'].post")
+        .exists()
+        .jsonPath("$.paths['" + SIGNIN + "'].post.security")
+        .doesNotExist()
+        .jsonPath("$.paths['" + CHAT + "'].post.security")
+        .exists();
+    restTestClient.get().uri("/swagger-ui.html").exchange().expectStatus().is3xxRedirection();
+    restTestClient.get().uri("/webjars/swagger-ui/index.html").exchange().expectStatus().isOk();
+    restTestClient
+        .options()
+        .uri(CHAT)
+        .header("Origin", "https://test.example")
+        .header("Access-Control-Request-Method", "POST")
         .exchange()
         .expectStatus()
         .isOk();
@@ -367,8 +659,9 @@ class ChatControllerTest {
     restTestClient
         .post()
         .uri("/back-office-ai-pm/api/v1/chat/messages")
-        .header(RequestHeaders.TENANT_ID, "tenant-1")
-        .header(RequestHeaders.ORGANIZATION_ID, "org-1")
+        .header("Authorization", authorization)
+        .header("tenant", TENANT)
+        .header("X-Org-Id", "org-1")
         .contentType(MediaType.APPLICATION_JSON)
         .accept(MediaType.TEXT_EVENT_STREAM)
         .body(Map.of("message", "trigger:error"))
@@ -388,8 +681,9 @@ class ChatControllerTest {
     restTestClient
         .post()
         .uri("/back-office-ai-pm/api/v1/chat/messages")
-        .header(RequestHeaders.TENANT_ID, "tenant-1")
-        .header(RequestHeaders.ORGANIZATION_ID, "org-1")
+        .header("Authorization", authorization)
+        .header("tenant", TENANT)
+        .header("X-Org-Id", "org-1")
         .contentType(MediaType.APPLICATION_JSON)
         .accept(MediaType.TEXT_EVENT_STREAM)
         .body(Map.of("message", "trigger:agent-error"))
@@ -412,8 +706,9 @@ class ChatControllerTest {
     restTestClient
         .post()
         .uri("/back-office-ai-pm/api/v1/chat/messages")
-        .header(RequestHeaders.TENANT_ID, "tenant-1")
-        .header(RequestHeaders.ORGANIZATION_ID, "org-1")
+        .header("Authorization", authorization)
+        .header("tenant", TENANT)
+        .header("X-Org-Id", "org-1")
         .contentType(MediaType.APPLICATION_JSON)
         .accept(MediaType.TEXT_EVENT_STREAM)
         .body(Map.of("message", "trigger:empty"))
@@ -433,6 +728,9 @@ class ChatControllerTest {
     restTestClient
         .post()
         .uri("/back-office-ai-pm/api/v1/chat/does-not-exist")
+        .header("Authorization", authorization)
+        .header("tenant", TENANT)
+        .header("X-Org-Id", "org-1")
         .contentType(MediaType.APPLICATION_JSON)
         .body(Map.of())
         .exchange()

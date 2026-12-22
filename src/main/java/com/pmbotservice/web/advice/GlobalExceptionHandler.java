@@ -1,14 +1,16 @@
 package com.pmbotservice.web.advice;
 
 import com.pmbotservice.common.ErrorCode;
-import com.pmbotservice.common.LogSanitizer;
 import com.pmbotservice.context.CorrelationIdFilter;
 import com.pmbotservice.web.dto.ErrorResponse;
 import jakarta.validation.ConstraintViolationException;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.transaction.TransactionException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.bind.support.WebExchangeBindException;
@@ -21,14 +23,27 @@ import org.springframework.web.server.ServerWebExchange;
  * once {@code ChatOrchestrationService} starts streaming, the response is already committed at 200,
  * so any failure after that point becomes an {@code error} SSE event instead (see that class),
  * never a handler here.
- *
- * <p>This service is a stateless orchestrator with no stored resources to look up, so there is no
- * ownership/lifecycle exception category — only request-shape validation, routing, and a catch-all
- * for the truly unexpected.
  */
 @RestControllerAdvice
 @Slf4j
 public class GlobalExceptionHandler {
+
+  @ExceptionHandler(BadCredentialsException.class)
+  public ResponseEntity<ErrorResponse> invalidCredentials(ServerWebExchange exchange) {
+    String id = correlationId(exchange);
+    log.warn("Sign-in rejected correlation={} category=invalid_credentials", id);
+    return ResponseEntity.status(401)
+        .body(ErrorResponse.of(ErrorCode.UNAUTHORIZED, "Invalid username or password", id));
+  }
+
+  @ExceptionHandler({DataAccessException.class, TransactionException.class})
+  public ResponseEntity<ErrorResponse> persistence(
+      RuntimeException ex, ServerWebExchange exchange) {
+    String id = correlationId(exchange);
+    log.error("Persistence failure correlation={} category={}", id, ex.getClass().getSimpleName());
+    return ResponseEntity.status(503)
+        .body(ErrorResponse.of(ErrorCode.DATABASE_UNAVAILABLE, "Service unavailable", id));
+  }
 
   @ExceptionHandler(WebExchangeBindException.class)
   public ResponseEntity<ErrorResponse> handleValidation(
@@ -62,7 +77,10 @@ public class GlobalExceptionHandler {
   public ResponseEntity<ErrorResponse> handleResponseStatusException(
       ResponseStatusException ex, ServerWebExchange exchange) {
     HttpStatusCode status = ex.getStatusCode();
-    ErrorCode code = status.value() == 404 ? ErrorCode.NOT_FOUND : ErrorCode.VALIDATION_ERROR;
+    ErrorCode code =
+        status.value() == 403
+            ? ErrorCode.FORBIDDEN
+            : status.value() == 404 ? ErrorCode.NOT_FOUND : ErrorCode.VALIDATION_ERROR;
     String message =
         status.value() == 404
             ? "No such endpoint."
@@ -78,8 +96,7 @@ public class GlobalExceptionHandler {
     log.error(
         "REQUEST_FAILED_UNEXPECTEDLY {} status=500 cause=[{}]",
         describe(exchange),
-        LogSanitizer.causeChain(ex),
-        ex);
+        ex.getClass().getSimpleName());
     return ResponseEntity.internalServerError()
         .body(
             ErrorResponse.of(
