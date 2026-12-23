@@ -27,10 +27,15 @@ public abstract class TestDatabase {
         sql.execute(
             """
             CREATE TABLE IF NOT EXISTS core.users (user_id uuid primary key,
-              tenant_id uuid references core.tenants, username varchar, first_name varchar not null,
-              middle_name varchar, last_name varchar not null, email varchar not null, password_hash varchar,
-              status varchar, created_at timestamp with time zone, updated_at timestamp with time zone,
-              unique(tenant_id,username),unique(tenant_id,email))
+              tenant_id uuid not null references core.tenants, username varchar(150) not null,
+              normalized_username varchar generated always as (lower(username)),
+              first_name varchar(100), middle_name varchar(100), last_name varchar(100),
+              created_at timestamp with time zone default current_timestamp,
+              updated_at timestamp with time zone default current_timestamp,
+              unique(tenant_id,normalized_username), unique(tenant_id,email),
+              email varchar(254), password_hash text not null,
+              role varchar(100) default 'ADMIN' not null,
+              status enum('ACTIVE','INACTIVE','LOCKED') default 'ACTIVE' not null)
             """);
         sql.execute(
             "INSERT INTO core.tenants VALUES ('"
@@ -41,6 +46,7 @@ public abstract class TestDatabase {
       properties.add("spring.datasource.username", () -> "sa");
       properties.add("spring.datasource.password", () -> PASSWORD);
     }
+    properties.add("database.name", () -> "outseer");
     String jdbc = url;
     byte[] random = new byte[32];
     new SecureRandom().nextBytes(random);

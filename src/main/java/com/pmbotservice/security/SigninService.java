@@ -3,7 +3,6 @@ package com.pmbotservice.security;
 import com.pmbotservice.web.dto.SigninRequest;
 import com.pmbotservice.web.dto.SigninResponse;
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -31,7 +30,7 @@ public class SigninService {
     if (request.password().getBytes(StandardCharsets.UTF_8).length > 72) {
       throw new BadCredentialsException("Invalid credentials");
     }
-    var candidates = accounts.credentials(request.username().toLowerCase(Locale.ROOT));
+    var candidates = accounts.credentials(request.username());
     if (candidates.isEmpty()) {
       encoder.matches(request.password(), dummyHash);
     }

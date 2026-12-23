@@ -4,17 +4,17 @@ This Java 21 Spring Boot service streams Policy Manager responses over WebFlux S
 
 ## Deployment
 
-1. In an existing PostgreSQL 13+ database named `outseer`, manually run [docs/provision.sql](docs/provision.sql) as the schema owner. For example, run `psql -X -v ON_ERROR_STOP=1 -d outseer -f docs/provision.sql`. Existing objects are skipped. Section 5 contains commented demo inserts for local use only. Check constraints on previously created tables separately.
-2. Provision an ACTIVE tenant and existing ACTIVE users with lowercase usernames and BCrypt hashes. The runtime role only needs CONNECT, USAGE on `core` and SELECT on both tables. Account provisioning and password changes happen outside this application.
+1. For a fresh installation in the configured PostgreSQL 13+ database, manually run [docs/provision.sql](docs/provision.sql) as the schema owner. For example, run `psql -X -v ON_ERROR_STOP=1 -d datalayer -f docs/provision.sql`. Existing objects are skipped. Section 5 contains commented demo inserts for local use only. Check constraints on previously created tables separately.
+2. Provision an ACTIVE tenant and existing ACTIVE users with tenant-scoped usernames and BCrypt hashes. The runtime role only needs CONNECT, USAGE on `core` and SELECT on both tables. Account provisioning and password changes happen outside this application.
 3. Apply TLS, sign-in throttling and network access controls at ingress. Keep operational endpoints on a restricted network.
 4. Run `./mvnw clean verify` or `.\mvnw.cmd clean verify` on Windows. Start with `java -jar target/PM-BotService-0.0.1-SNAPSHOT.jar`. Use `ML_AGENT_MODE=mock` for local SSE testing. The default is `grpc`. Check the configured agent host, port and Harness token before deployment.
 
-**The application executes no DDL.** Hibernate uses `ddl-auto: none`, SQL initialization is disabled and no migration tool runs. The SQL file is outside the application resources. Before Hibernate initializes, the service validates connectivity, catalog, schema and both tables using a read-only JDBC connection and metadata. Errors stop startup with `Database connectivity or metadata failure`, `Unexpected database, expected outseer`, `Missing schema core`, `Missing table core.tenants` or `Missing table core.users`. Availability checks do not validate column definitions or repair drift.
+**The application executes no DDL.** Hibernate uses `ddl-auto: none`, SQL initialization is disabled and no migration tool runs. The SQL file is outside the application resources. Before Hibernate initializes, the service validates connectivity, catalog, schema and both tables using a read-only JDBC connection and metadata. Errors stop startup with `Database connectivity or metadata failure`, `Unexpected database, expected datalayer`, `Missing schema core`, `Missing table core.tenants` or `Missing table core.users`. Availability checks do not validate column definitions or repair drift.
 
 ### Data model
 
-- `core.tenants` has a UUID `tenant_id`, `tenant_name`, unique `tenant_code`, `status` and `created_at`. Tenant codes select the registration target. The API displays the name and returns the UUID.
-- `core.users` has UUID `user_id`, lowercase `username`, `password_hash`, mandatory `tenant_id` foreign key, `status`, `created_at` and `updated_at`. First name, last name and email are required. Middle name is optional. Both username and email are unique within a tenant. Timestamps use TIMESTAMPTZ.
+- `core.tenants` has a UUID `tenant_id`, `tenant_name`, unique `tenant_code`, `status` and `created_at`. The API displays the name and returns the UUID.
+- `core.users` stores `user_id` and `tenant_id` UUIDs, a case-insensitive username unique within its tenant, optional first, middle and last names, a BCrypt hash in `password_hash` (TEXT), optional `email` (254 characters), `role` (100 characters, default ADMIN) and `status` (ACTIVE by default, INACTIVE or LOCKED). Only ACTIVE users in ACTIVE tenants can authenticate. Role is stored as account metadata and grants no additional permissions in this service.
 - `Tenant.users` and `Account.tenant` are lazy one-to-many and many-to-one associations. A single projection query checks current membership without loading credential hashes or the user collection.
 
 ### Configuration
@@ -24,7 +24,7 @@ This Java 21 Spring Boot service streams Policy Manager responses over WebFlux S
 | Variables | Meaning and defaults |
 |---|---|
 | `DB_USERNAME`, `DB_PASSWORD` | Required runtime credentials from the secret manager |
-| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_SCHEMA` | localhost, 5432, outseer, core. Entity mappings require core |
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_SCHEMA` | data-layer-db, 5436, datalayer, core. Entity mappings require core |
 | `DB_URL`, `DB_DRIVER` | Override the composed JDBC URL or PostgreSQL driver. Keep credentials separate. Use `sslmode=verify-full` and trusted CA certificates for remote PostgreSQL |
 | `DB_TIMEOUT_MS`, `DB_MIN_IDLE`, `DB_MAX_POOL`, `DB_VALIDATION_SECONDS` | 5000, 1, 10, 3 |
 | `JWE_KEY` | Required standard Base64 encoding of 32 cryptographically random bytes |
@@ -52,7 +52,7 @@ Set `auth.enabled` in `application.yml` or override it with `AUTH_ENABLED` and r
 
 Set `AUTH_ENABLED=false` only for isolated local testing. The server binds to loopback, disables sign-in, hides JWE in Swagger and denies Actuator access. Chat accepts a single required `tenant` header and optional `X-Org-Id` without a token. The tenant is unverified. Database startup validation still runs. Do not expose this mode through a proxy or tunnel and use `ML_AGENT_MODE=mock` to avoid sending unverified data to a live agent.
 
-Public `POST /back-office-ai-pm/api/v1/signin` accepts an existing username and password. It requires no token or tenant header. The service normalizes the username to lowercase, checks all active accounts with that username across active tenants and verifies the BCrypt password (up to 72 UTF-8 bytes). Exactly one account must match. If multiple tenants share the same username and password, sign-in returns 401. The matching account supplies the tenant UUID and name. It never creates users.
+Public `POST /back-office-ai-pm/api/v1/signin` accepts an existing username and password. It requires no token or tenant header. Usernames accept 3 to 150 ASCII letters, digits or `._@+-`. Sign-in compares usernames case-insensitively across all tenants and preserves the stored spelling in the response and token. The password must fit in 72 UTF-8 bytes. Different tenants may share a username. Sign-in requires exactly one active account matching both username and password. Ambiguous credentials return 401. The matching account supplies the tenant UUID and name. It never creates users.
 
 ```json
 {"username":"alex","password":"example-only-passphrase"}

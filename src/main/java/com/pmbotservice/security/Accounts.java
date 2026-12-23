@@ -12,7 +12,7 @@ interface Accounts extends Repository<Account, UUID> {
       select a.id as userId, a.username as username, a.passwordHash as passwordHash,
              t.id as tenantId, t.name as tenantName
       from Account a join a.tenant t
-      where a.username = :username
+      where lower(a.username) = lower(:username)
         and a.status = 'ACTIVE' and t.status = 'ACTIVE'
       """)
   List<Credentials> credentials(String username);

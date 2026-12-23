@@ -59,12 +59,11 @@ class ChatControllerTest extends com.pmbotservice.TestDatabase {
     String hash =
         new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(10).encode(password);
     jdbc.update(
-        "insert into core.users (user_id,tenant_id,username,password_hash,first_name,last_name,email,status,created_at,updated_at) values (?,?,?,?,'Test','User',?,'ACTIVE',now(),now())",
+        "insert into core.users (user_id,tenant_id,username,password_hash) values (?,?,?,?)",
         java.util.UUID.randomUUID(),
         java.util.UUID.fromString(TENANT),
         username,
-        hash,
-        username + "@example.test");
+        hash);
     var response =
         restTestClient
             .post()
@@ -438,7 +437,7 @@ class ChatControllerTest extends com.pmbotservice.TestDatabase {
   }
 
   @Test
-  void signsInAcrossTenantsAndRejectsAmbiguousCredentials() {
+  void signsInAcrossTenantsAndRejectsCaseInsensitiveDuplicates() {
     var tenantId = java.util.UUID.randomUUID();
     var code = tenantId.toString();
     jdbc.update(
@@ -446,27 +445,37 @@ class ChatControllerTest extends com.pmbotservice.TestDatabase {
         tenantId,
         code,
         "Other bank");
+    String otherUsername = "Other.Admin_+@-" + "x".repeat(99) + java.util.UUID.randomUUID();
+    assertThat(otherUsername).hasSize(150);
     var otherPassword = java.util.UUID.randomUUID().toString();
     var hash =
         new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(10)
             .encode(otherPassword);
     jdbc.update(
-        "insert into core.users (user_id,tenant_id,username,password_hash,first_name,last_name,email,status,created_at,updated_at) values (?,?,?,?,'Test','User',?,'ACTIVE',now(),now())",
+        "insert into core.users (user_id,tenant_id,username,password_hash) values (?,?,?,?)",
         java.util.UUID.randomUUID(),
         tenantId,
-        username,
-        hash,
-        username + "@example.test");
+        otherUsername,
+        hash);
     var result =
         restTestClient
             .post()
             .uri(SIGNIN)
             .header("tenant", TENANT)
-            .body(Map.of("username", username, "password", otherPassword, "tenant", TENANT))
+            .body(
+                Map.of(
+                    "username",
+                    otherUsername.toLowerCase(java.util.Locale.ROOT),
+                    "password",
+                    otherPassword,
+                    "tenant",
+                    TENANT))
             .exchange()
             .expectStatus()
             .isOk()
             .expectBody()
+            .jsonPath("$.username")
+            .isEqualTo(otherUsername)
             .jsonPath("$.tenantName")
             .isEqualTo("Other bank")
             .jsonPath("$.tenantId")
@@ -507,11 +516,16 @@ class ChatControllerTest extends com.pmbotservice.TestDatabase {
         .jsonPath("$.tenantId")
         .isEqualTo(TENANT);
 
-    jdbc.update("update core.tenants set status='DISABLED' where tenant_id=?", tenantId);
+    jdbc.update("update core.tenants set status='INACTIVE' where tenant_id=?", tenantId);
     restTestClient
         .post()
         .uri(SIGNIN)
-        .body(Map.of("username", username, "password", otherPassword))
+        .body(
+            Map.of(
+                "username",
+                otherUsername.toLowerCase(java.util.Locale.ROOT),
+                "password",
+                otherPassword))
         .exchange()
         .expectStatus()
         .isUnauthorized();
@@ -526,10 +540,33 @@ class ChatControllerTest extends com.pmbotservice.TestDatabase {
 
     jdbc.update("update core.tenants set status='ACTIVE' where tenant_id=?", tenantId);
     jdbc.update(
-        "update core.users set password_hash=? where tenant_id=? and username=?",
+        "update core.users set username=? where tenant_id=?",
+        username.toUpperCase(java.util.Locale.ROOT),
+        tenantId);
+    restTestClient
+        .post()
+        .uri(SIGNIN)
+        .body(Map.of("username", username, "password", otherPassword))
+        .exchange()
+        .expectStatus()
+        .isOk()
+        .expectBody()
+        .jsonPath("$.tenantId")
+        .isEqualTo(code);
+    restTestClient
+        .post()
+        .uri(SIGNIN)
+        .body(Map.of("username", username, "password", password))
+        .exchange()
+        .expectStatus()
+        .isOk()
+        .expectBody()
+        .jsonPath("$.tenantId")
+        .isEqualTo(TENANT);
+    jdbc.update(
+        "update core.users set password_hash=? where tenant_id=?",
         new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(10).encode(password),
-        tenantId,
-        username);
+        tenantId);
     restTestClient
         .post()
         .uri(SIGNIN)
@@ -538,6 +575,29 @@ class ChatControllerTest extends com.pmbotservice.TestDatabase {
         .exchange()
         .expectStatus()
         .isUnauthorized();
+
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () ->
+                jdbc.update(
+                    "insert into core.users (user_id,tenant_id,username,password_hash) values (?,?,?,?)",
+                    java.util.UUID.randomUUID(),
+                    tenantId,
+                    username,
+                    hash))
+        .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
+  }
+
+  @Test
+  void rejectsInvalidUsernameFormats() {
+    for (String invalid : List.of("ab", "a".repeat(151), "bad name", "bad/name")) {
+      restTestClient
+          .post()
+          .uri(SIGNIN)
+          .body(Map.of("username", invalid, "password", password))
+          .exchange()
+          .expectStatus()
+          .isBadRequest();
+    }
   }
 
   @Test
@@ -564,23 +624,25 @@ class ChatControllerTest extends com.pmbotservice.TestDatabase {
         .exchange()
         .expectStatus()
         .isBadRequest();
-    jdbc.update("update core.users set status='DISABLED' where username=?", username);
-    restTestClient
-        .post()
-        .uri(SIGNIN)
-        .body(Map.of("username", username, "password", password))
-        .exchange()
-        .expectStatus()
-        .isUnauthorized();
-    restTestClient
-        .post()
-        .uri(CHAT)
-        .header("Authorization", authorization)
-        .header("tenant", TENANT)
-        .header("X-Org-Id", "org-1")
-        .exchange()
-        .expectStatus()
-        .isUnauthorized();
+    for (String status : List.of("LOCKED", "INACTIVE")) {
+      jdbc.update("update core.users set status=? where username=?", status, username);
+      restTestClient
+          .post()
+          .uri(SIGNIN)
+          .body(Map.of("username", username, "password", password))
+          .exchange()
+          .expectStatus()
+          .isUnauthorized();
+      restTestClient
+          .post()
+          .uri(CHAT)
+          .header("Authorization", authorization)
+          .header("tenant", TENANT)
+          .header("X-Org-Id", "org-1")
+          .exchange()
+          .expectStatus()
+          .isUnauthorized();
+    }
   }
 
   @Test

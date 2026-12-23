@@ -13,7 +13,7 @@ spring:
     url: ${DB_URL:jdbc:postgresql://${database.host}:${database.port}/${database.name}}
     driver-class-name: ${DB_DRIVER:org.postgresql.Driver}
     username: ${DB_USERNAME:datalayer}
-    password: ${DB_PASSWORD:}
+    password: ${DB_PASSWORD:9e3d6be0dc133d6fbd2c19af82b64225}
     hikari:
       connection-timeout: ${DB_TIMEOUT_MS:5000}
       minimum-idle: ${DB_MIN_IDLE:1}
