@@ -780,7 +780,9 @@ as JSON at all.
 
 ## 17. Security and persistence
 
-Spring Security selects the public chain only for the sign-in POST and documentation GETs. The second chain authenticates every other request. Both disable interactive login and session persistence. A no-op security context repository and request cache implement stateless security for WebFlux.
+With auth.enabled=false the server binds to loopback. Only documentation and chat are available. The local chat chain denies every other protected route. The resolver requires a tenant header, supplies an unknown user and preserves optional X-Org-Id. PostgreSQL validation remains enabled.
+
+With auth.enabled=true (default), Spring Security selects the public chain only for the sign-in POST and documentation GETs. The second chain authenticates every other request. Both disable interactive login and session persistence. A no-op security context repository and request cache implement stateless security for WebFlux.
 
 `SigninService` queries all active users with the normalized username joined to their active tenants. The password must identify exactly one account. Ambiguous credentials return 401. Caller-supplied tenant values cannot select the account. BCrypt verification runs after the query. An unknown or inactive account triggers a dummy BCrypt comparison and the same generic 401 as a wrong password. Only verified credentials produce a fresh JWE. Authentication performs no database writes.
 

@@ -40,6 +40,7 @@ class TokensTest {
   private Tokens tokens(Instant time, String key, String issuer) {
     return new Tokens(
         new SecurityProperties(
+            true,
             issuer,
             "aud",
             Duration.ofMinutes(1),

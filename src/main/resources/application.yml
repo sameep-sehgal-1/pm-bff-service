@@ -45,6 +45,8 @@ database:
   validation-timeout-seconds: ${DB_VALIDATION_SECONDS:3}
 
 auth:
+  # false allows local chat only, binds to loopback and denies Actuator.
+  enabled: ${AUTH_ENABLED:true}
   issuer: ${JWE_ISSUER:pm-bff-service}
   audience: ${JWE_AUDIENCE:pm-chat}
   lifetime: ${JWE_LIFETIME:15m}

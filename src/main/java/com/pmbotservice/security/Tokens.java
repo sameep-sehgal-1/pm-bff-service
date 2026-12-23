@@ -10,6 +10,7 @@ import javax.crypto.spec.SecretKeySpec;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.stereotype.Component;
 
+@AuthenticationEnabled
 @Component
 public class Tokens {
   private final SecurityProperties settings;

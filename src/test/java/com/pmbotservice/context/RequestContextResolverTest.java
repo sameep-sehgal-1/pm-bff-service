@@ -10,6 +10,13 @@ import org.springframework.mock.web.server.MockServerWebExchange;
 
 class RequestContextResolverTest {
   @ParameterizedTest
+  @ValueSource(strings = {"off", "0", "yes", "", "invalid"})
+  void rejectsAmbiguousSecurityModes(String mode) {
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> new RequestContextResolver(mode))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @ParameterizedTest
   @NullSource
   @ValueSource(strings = {"", "   ", "org-123", "another-org"})
   void forwardsOnlyNonblankOrganizationWithoutChangingIdentity(String org) {
@@ -18,7 +25,7 @@ class RequestContextResolverTest {
     var exchange = MockServerWebExchange.from(request.build());
     var principal = new RequestContext("tenant", null, "user", "correlation", null);
     exchange.getAttributes().put(RequestContext.class.getName(), principal);
-    var context = new RequestContextResolver().resolve(exchange);
+    var context = new RequestContextResolver("true").resolve(exchange);
     String expected = org == null || org.isBlank() ? null : org;
     assertThat(context)
         .isEqualTo(new RequestContext("tenant", expected, "user", "correlation", null));

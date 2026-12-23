@@ -19,7 +19,7 @@ This Java 21 Spring Boot service streams Policy Manager responses over WebFlux S
 
 ### Configuration
 
-[application.yml](src/main/resources/application.yml) supplies the defaults. Set `SPRING_PROFILES_ACTIVE` to `development`, `staging` or `production` (default). Development permits localhost browser origins. Staging adjusts tracing sampling. Every profile requires authentication.
+[application.yml](src/main/resources/application.yml) supplies the defaults. Set `SPRING_PROFILES_ACTIVE` to `development`, `staging` or `production` (default). Development permits localhost browser origins. Staging adjusts tracing sampling. Authentication defaults to enabled in every profile.
 
 | Variables | Meaning and defaults |
 |---|---|
@@ -47,6 +47,10 @@ The authenticated `/actuator/prometheus` endpoint exposes `chat.requests.total`,
 Tune the agent with `ML_AGENT_FIRST_RESPONSE_TIMEOUT`, `ML_AGENT_IDLE_TIMEOUT`, `ML_AGENT_CIRCUIT_BREAKER_ENABLED`, `MAX_CHAT_MESSAGE_LENGTH` and `MAX_CHAT_STREAM_DURATION`. The `SEND_HARNESS_AUTH_TOKEN_ENABLED` flag controls the separate `HARNESS_GRPC_AUTH_TOKEN` secret. On graceful shutdown the default phase timeout is 300 seconds.
 
 ## Authentication
+
+Set `auth.enabled` in `application.yml` or override it with `AUTH_ENABLED` and restart. Use `true` (default) for normal JWE authentication.
+
+Set `AUTH_ENABLED=false` only for isolated local testing. The server binds to loopback, disables sign-in, hides JWE in Swagger and denies Actuator access. Chat accepts a single required `tenant` header and optional `X-Org-Id` without a token. The tenant is unverified. Database startup validation still runs. Do not expose this mode through a proxy or tunnel and use `ML_AGENT_MODE=mock` to avoid sending unverified data to a live agent.
 
 Public `POST /back-office-ai-pm/api/v1/signin` accepts an existing username and password. It requires no token or tenant header. The service normalizes the username to lowercase, checks all active accounts with that username across active tenants and verifies the BCrypt password (up to 72 UTF-8 bytes). Exactly one account must match. If multiple tenants share the same username and password, sign-in returns 401. The matching account supplies the tenant UUID and name. It never creates users.
 

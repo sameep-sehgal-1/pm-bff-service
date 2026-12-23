@@ -142,7 +142,7 @@ public class ChatController {
                     message, the response, or any conversation history — nothing here persists \
                     between requests.
 
-                    Bearer JWE, tenant UUID and message are required. X-Org-Id is optional. \
+                    Tenant and message are required. Supply a bearer JWE when authentication is enabled. X-Org-Id is optional. \
                     `operatorId`, `policyContext`, `effort`, `requestId` and \
                     `history` are optional. Every field the ML Agent asks for comes from this body \
                     and is forwarded as-is: `operatorId` becomes `operator_id`, \

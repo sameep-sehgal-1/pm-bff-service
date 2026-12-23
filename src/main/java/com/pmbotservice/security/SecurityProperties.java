@@ -8,6 +8,7 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties("auth")
 public record SecurityProperties(
+    @org.springframework.boot.context.properties.bind.DefaultValue("true") boolean enabled,
     @NotBlank @Size(max = 128) String issuer,
     @NotBlank @Size(max = 128) String audience,
     @NotNull Duration lifetime,

@@ -22,17 +22,19 @@ import tools.jackson.databind.ObjectMapper;
 @EnableWebFluxSecurity
 class SecurityConfig {
   @Bean
+  @AuthenticationEnabled
   Clock clock() {
     return Clock.systemUTC();
   }
 
   @Bean
+  @AuthenticationEnabled
   PasswordEncoder encoder(SecurityProperties settings) {
     return new BCryptPasswordEncoder(settings.bcryptCost());
   }
 
   // WebFlux equivalent of servlet SessionCreationPolicy.STATELESS.
-  private ServerHttpSecurity stateless(ServerHttpSecurity http) {
+  static ServerHttpSecurity stateless(ServerHttpSecurity http) {
     return http.csrf(c -> c.disable())
         .httpBasic(c -> c.disable())
         .formLogin(c -> c.disable())
@@ -65,6 +67,7 @@ class SecurityConfig {
   }
 
   @Bean
+  @AuthenticationEnabled
   @Order(2)
   SecurityWebFilterChain protectedEndpoints(
       ServerHttpSecurity http,

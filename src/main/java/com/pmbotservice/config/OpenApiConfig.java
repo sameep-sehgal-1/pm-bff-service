@@ -15,6 +15,9 @@ import org.springframework.context.annotation.*;
 public class OpenApiConfig {
   @Bean
   OpenAPI api(SecurityProperties settings) {
+    OpenAPI api =
+        new OpenAPI().info(new Info().title("Policy Manager Chatbot Backend").version("v1"));
+    if (!settings.enabled()) return api;
     SecurityScheme scheme = new SecurityScheme();
     if ("Authorization".equalsIgnoreCase(settings.header())
         && "Bearer".equalsIgnoreCase(settings.prefix())) {
@@ -26,17 +29,15 @@ public class OpenApiConfig {
           .in(SecurityScheme.In.HEADER)
           .description("Enter " + settings.prefix() + " followed by a space and the JWE");
     }
-    return new OpenAPI()
-        .info(new Info().title("Policy Manager Chatbot Backend").version("v1"))
-        .components(new Components().addSecuritySchemes("JWE", scheme));
+    return api.components(new Components().addSecuritySchemes("JWE", scheme));
   }
 
   @Bean
-  OperationCustomizer headers() {
+  OperationCustomizer headers(SecurityProperties settings) {
     return (operation, handler) -> {
       if (handler.getBeanType() == SigninController.class) return operation;
+      if (settings.enabled()) operation.addSecurityItem(new SecurityRequirement().addList("JWE"));
       return operation
-          .addSecurityItem(new SecurityRequirement().addList("JWE"))
           .addParametersItem(header(RequestHeaders.TENANT_ID, "Tenant UUID", true))
           .addParametersItem(
               header(

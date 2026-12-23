@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+@com.pmbotservice.security.AuthenticationEnabled
 @RestController
 @io.swagger.v3.oas.annotations.tags.Tag(name = "Authentication")
 @RequiredArgsConstructor
