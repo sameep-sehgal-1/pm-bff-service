@@ -26,15 +26,16 @@ public class Account {
   @Column(nullable = false, length = 100)
   private String username;
 
-  @Column(name = "first_name", length = 100)
+  @Column(name = "first_name", nullable = false, length = 100)
   private String firstName;
 
   @Column(name = "middle_name", length = 100)
   private String middleName;
 
-  @Column(name = "last_name", length = 100)
+  @Column(name = "last_name", nullable = false, length = 100)
   private String lastName;
 
+  @Column(nullable = false, length = 255)
   private String email;
 
   @JsonIgnore

@@ -4,7 +4,7 @@ This Java 21 Spring Boot service streams Policy Manager responses over WebFlux S
 
 ## Deployment
 
-1. In an existing PostgreSQL 13+ database named `outseer`, manually run [docs/provision.sql](docs/provision.sql) as the schema owner. For example, run `psql -X -v ON_ERROR_STOP=1 -d outseer -f docs/provision.sql`. Existing objects are skipped. Check constraints on previously created tables separately.
+1. In an existing PostgreSQL 13+ database named `outseer`, manually run [docs/provision.sql](docs/provision.sql) as the schema owner. For example, run `psql -X -v ON_ERROR_STOP=1 -d outseer -f docs/provision.sql`. Existing objects are skipped. Section 5 contains commented demo inserts for local use only. Check constraints on previously created tables separately.
 2. Provision an ACTIVE tenant and existing ACTIVE users with lowercase usernames and BCrypt hashes. The runtime role only needs CONNECT, USAGE on `core` and SELECT on both tables. Account provisioning and password changes happen outside this application.
 3. Apply TLS, sign-in throttling and network access controls at ingress. Keep operational endpoints on a restricted network.
 4. Run `./mvnw clean verify` or `.\mvnw.cmd clean verify` on Windows. Start with `java -jar target/PM-BotService-0.0.1-SNAPSHOT.jar`. Use `ML_AGENT_MODE=mock` for local SSE testing. The default is `grpc`. Check the configured agent host, port and Harness token before deployment.
@@ -14,7 +14,7 @@ This Java 21 Spring Boot service streams Policy Manager responses over WebFlux S
 ### Data model
 
 - `core.tenants` has a UUID `tenant_id`, `tenant_name`, unique `tenant_code`, `status` and `created_at`. Tenant codes select the registration target. The API displays the name and returns the UUID.
-- `core.users` has UUID `user_id`, lowercase `username`, `password_hash`, mandatory `tenant_id` foreign key, `status`, `created_at` and `updated_at`. Profile fields `first_name`, `middle_name`, `last_name` and `email` are nullable. Both username and non-null email are unique within a tenant. Timestamps use TIMESTAMPTZ.
+- `core.users` has UUID `user_id`, lowercase `username`, `password_hash`, mandatory `tenant_id` foreign key, `status`, `created_at` and `updated_at`. First name, last name and email are required. Middle name is optional. Both username and email are unique within a tenant. Timestamps use TIMESTAMPTZ.
 - `Tenant.users` and `Account.tenant` are lazy one-to-many and many-to-one associations. A single projection query checks current membership without loading credential hashes or the user collection.
 
 ### Configuration

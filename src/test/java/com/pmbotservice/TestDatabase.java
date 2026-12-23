@@ -27,8 +27,8 @@ public abstract class TestDatabase {
         sql.execute(
             """
             CREATE TABLE IF NOT EXISTS core.users (user_id uuid primary key,
-              tenant_id uuid references core.tenants, username varchar, first_name varchar,
-              middle_name varchar, last_name varchar, email varchar, password_hash varchar,
+              tenant_id uuid references core.tenants, username varchar, first_name varchar not null,
+              middle_name varchar, last_name varchar not null, email varchar not null, password_hash varchar,
               status varchar, created_at timestamp with time zone, updated_at timestamp with time zone,
               unique(tenant_id,username),unique(tenant_id,email))
             """);

@@ -57,11 +57,12 @@ class ChatControllerTest extends com.pmbotservice.TestDatabase {
     String hash =
         new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(10).encode(password);
     jdbc.update(
-        "insert into core.users (user_id,tenant_id,username,password_hash,status,created_at,updated_at) values (?,?,?,?,'ACTIVE',now(),now())",
+        "insert into core.users (user_id,tenant_id,username,password_hash,first_name,last_name,email,status,created_at,updated_at) values (?,?,?,?,'Test','User',?,'ACTIVE',now(),now())",
         java.util.UUID.randomUUID(),
         java.util.UUID.fromString(TENANT),
         username,
-        hash);
+        hash,
+        username + "@example.test");
     var response =
         restTestClient
             .post()
@@ -448,11 +449,12 @@ class ChatControllerTest extends com.pmbotservice.TestDatabase {
         new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(10)
             .encode(otherPassword);
     jdbc.update(
-        "insert into core.users (user_id,tenant_id,username,password_hash,status,created_at,updated_at) values (?,?,?,?,'ACTIVE',now(),now())",
+        "insert into core.users (user_id,tenant_id,username,password_hash,first_name,last_name,email,status,created_at,updated_at) values (?,?,?,?,'Test','User',?,'ACTIVE',now(),now())",
         java.util.UUID.randomUUID(),
         tenantId,
         username,
-        hash);
+        hash,
+        username + "@example.test");
     var result =
         restTestClient
             .post()
