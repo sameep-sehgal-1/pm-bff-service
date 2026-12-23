@@ -12,8 +12,8 @@ spring:
   datasource:
     url: ${DB_URL:jdbc:postgresql://${database.host}:${database.port}/${database.name}}
     driver-class-name: ${DB_DRIVER:org.postgresql.Driver}
-    username: ${DB_USERNAME:postgres}
-    password: ${DB_PASSWORD:postgres}
+    username: ${DB_USERNAME:datalayer}
+    password: ${DB_PASSWORD:}
     hikari:
       connection-timeout: ${DB_TIMEOUT_MS:5000}
       minimum-idle: ${DB_MIN_IDLE:1}
@@ -38,15 +38,15 @@ spring:
     max-in-memory-size: 256KB
 
 database:
-  host: ${DB_HOST:localhost}
-  port: ${DB_PORT:5432}
-  name: ${DB_NAME:outseer}
+  host: ${DB_HOST:data-layer-db}
+  port: ${DB_PORT:5436}
+  name: ${DB_NAME:datalayer}
   schema: ${DB_SCHEMA:core}
   validation-timeout-seconds: ${DB_VALIDATION_SECONDS:3}
 
 auth:
   # false allows local chat only, binds to loopback and denies Actuator.
-  enabled: ${AUTH_ENABLED:true}
+  enabled: ${AUTH_ENABLED:false}
   issuer: ${JWE_ISSUER:pm-bff-service}
   audience: ${JWE_AUDIENCE:pm-chat}
   lifetime: ${JWE_LIFETIME:15m}

@@ -31,7 +31,9 @@ import org.springframework.test.web.servlet.client.RestTestClient;
  * more portable across app types than relying on Boot's own test-client auto-configuration to guess
  * the right binding.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = "auth.enabled=true")
 class ChatControllerTest extends com.pmbotservice.TestDatabase {
   private String authorization;
   private static final String SIGNIN = "/back-office-ai-pm/api/v1/signin";
