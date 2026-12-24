@@ -3,11 +3,13 @@
 Follow the [deployment guide](../README.md) first. These Bash examples require jq. Use an existing active account in any active tenant. Optionally set ORG to forward an organization ID. Avoid shell tracing and verbose HTTP output.
 
 ```bash
+jar=$(mktemp)
+trap 'rm -f "$jar"' EXIT
 base=http://localhost:8081/back-office-ai-pm/api/v1
 read -r -p "Username: " username
 read -rs -p "Password: " password
 response=$(printf %s "$password" | jq -Rs --arg username "$username" '{username:$username,password:.}' |
-  curl -fsS -H "Content-Type: application/json" --data-binary @- "$base/signin")
+  curl -fsS -c "$jar" -H "Content-Type: application/json" --data-binary @- "$base/signin")
 unset password
 TOKEN=$(jq -er .token <<<"$response")
 TENANT=$(jq -er .tenantId <<<"$response")
@@ -24,6 +26,9 @@ chat() {
 }
 chat '{"message":"Recommend a policy for missed fraud."}'
 chat '{"message":"trigger:no-change"}'
+TOKEN=$(curl -fsS -X POST -b "$jar" -H "X-CSRF-Protection: 1" "$base/refresh" | jq -er .token)
+chat '{"message":"Continue with the refreshed access token."}'
+curl -fsS -X POST -b "$jar" -c "$jar" -H "X-CSRF-Protection: 1" "$base/logout"
 unset TOKEN
 ```
 

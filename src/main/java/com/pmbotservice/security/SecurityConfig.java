@@ -11,8 +11,6 @@ import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
 import org.springframework.security.config.web.server.*;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.server.SecurityWebFilterChain;
 import org.springframework.security.web.server.context.NoOpServerSecurityContextRepository;
 import org.springframework.security.web.server.savedrequest.NoOpServerRequestCache;
@@ -25,12 +23,6 @@ class SecurityConfig {
   @AuthenticationEnabled
   Clock clock() {
     return Clock.systemUTC();
-  }
-
-  @Bean
-  @AuthenticationEnabled
-  PasswordEncoder encoder(SecurityProperties settings) {
-    return new BCryptPasswordEncoder(settings.bcryptCost());
   }
 
   // WebFlux equivalent of servlet SessionCreationPolicy.STATELESS.
@@ -53,7 +45,11 @@ class SecurityConfig {
     return stateless(http)
         .securityMatcher(
             matchers(
-                pathMatchers(HttpMethod.POST, api.fullPath(ApiPaths.SIGNIN)),
+                pathMatchers(
+                    HttpMethod.POST,
+                    api.fullPath(ApiPaths.SIGNIN),
+                    api.fullPath(ApiPaths.REFRESH),
+                    api.fullPath(ApiPaths.LOGOUT)),
                 pathMatchers(
                     HttpMethod.GET,
                     ui,

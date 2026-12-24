@@ -13,7 +13,6 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.web.server.*;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.ObjectMapper;
 
 @RequiredArgsConstructor
@@ -27,8 +26,7 @@ class JweFilter implements WebFilter {
   @Override
   public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
     String correlation = exchange.getAttribute(CorrelationIdFilter.CORRELATION_ID_ATTRIBUTE);
-    return Mono.fromCallable(() -> authenticate(exchange.getRequest().getHeaders(), correlation))
-        .subscribeOn(Schedulers.boundedElastic())
+    return Mono.defer(() -> authenticate(exchange.getRequest().getHeaders(), correlation))
         .onErrorResume(error -> reject(exchange, correlation, error).then(Mono.empty()))
         .flatMap(
             context -> {
@@ -48,7 +46,7 @@ class JweFilter implements WebFilter {
             });
   }
 
-  private RequestContext authenticate(HttpHeaders headers, String correlation) {
+  private Mono<RequestContext> authenticate(HttpHeaders headers, String correlation) {
     List<String> values = headers.get(settings.header());
     String prefix = settings.prefix() + " ";
     if (values == null
@@ -56,11 +54,18 @@ class JweFilter implements WebFilter {
         || !values.getFirst().regionMatches(true, 0, prefix, 0, prefix.length())) {
       throw new BadCredentialsException("Missing credentials");
     }
-    var identity = authenticator.verify(values.getFirst().substring(prefix.length()));
-    var member = authenticator.authenticate(identity);
-    policy.authorize(member, headers);
-    return new RequestContext(
-        member.getTenantId().toString(), null, identity.id().toString(), correlation, null);
+    return authenticator
+        .authenticate(values.getFirst().substring(prefix.length()))
+        .map(
+            identity -> {
+              policy.authorize(identity, headers);
+              return new RequestContext(
+                  identity.tenantId().toString(),
+                  null,
+                  identity.id().toString(),
+                  correlation,
+                  null);
+            });
   }
 
   private Mono<Void> reject(ServerWebExchange exchange, String id, Throwable error) {
@@ -79,7 +84,7 @@ class JweFilter implements WebFilter {
           id,
           error.getClass().getSimpleName());
       status = HttpStatus.SERVICE_UNAVAILABLE;
-      code = ErrorCode.DATABASE_UNAVAILABLE;
+      code = ErrorCode.DATALAYER_UNAVAILABLE;
     }
     log.warn("Authentication rejected correlation={} category={}", id, code);
     var response = exchange.getResponse();

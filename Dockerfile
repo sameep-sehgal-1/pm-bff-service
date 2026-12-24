@@ -51,7 +51,7 @@ ENV JAVA_OPTS=""
 # Every property in application.yml is overridable via Spring Boot's relaxed env-var
 # binding — no code/image change needed to point this at real infrastructure, e.g.:
 #   -e ML_AGENT_MODE=grpc -e ML_AGENT_GRPC_HOST=ml-agent -e ML_AGENT_GRPC_PORT=9090
-# Inject database and JWE secrets at runtime through the deployment secret store.
+# Inject DataLayer and JWE secrets at runtime through the deployment secret store.
 # See README.md's "Configuration" and "Authentication" sections for the full property list.
 
 # HTTP responsiveness only. Actuator itself requires authentication.

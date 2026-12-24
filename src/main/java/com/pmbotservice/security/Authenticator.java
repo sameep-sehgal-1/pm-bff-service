@@ -3,24 +3,28 @@ package com.pmbotservice.security;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Mono;
 
 @AuthenticationEnabled
 @Service
 @RequiredArgsConstructor
 class Authenticator {
   private final Tokens tokens;
-  private final Accounts accounts;
+  private final DataLayerAuthClient dataLayer;
 
-  Accounts.Membership authenticate(Tokens.Identity identity) {
-    return accounts
-        .membership(identity.id())
-        .filter(m -> identity.username().equals(m.getUsername()))
-        .filter(m -> identity.tenantId().equals(m.getTenantId()))
-        .filter(m -> "ACTIVE".equals(m.getStatus()) && "ACTIVE".equals(m.getTenantStatus()))
-        .orElseThrow(() -> new BadCredentialsException("Invalid credentials"));
+  Mono<Tokens.Identity> authenticate(String compact) {
+    return checkMembership(tokens.verify(compact));
   }
 
-  Tokens.Identity verify(String token) {
-    return tokens.verify(token);
+  Mono<Tokens.Identity> checkMembership(Tokens.Identity identity) {
+    return dataLayer
+        .lookup(identity.id())
+        .filter(
+            user ->
+                identity.id().equals(user.id())
+                    && identity.username().equals(user.username())
+                    && identity.tenantId().equals(user.tenantId()))
+        .switchIfEmpty(Mono.error(new BadCredentialsException("Invalid membership")))
+        .map(user -> identity);
   }
 }

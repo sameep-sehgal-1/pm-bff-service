@@ -18,7 +18,7 @@ doc is the "what" — a reference you'd hand to a frontend developer or a new te
 └──────────┘                        └─────────────┘                      └───────────┘
 ```
 
-The service authenticates each request using a JWE and PostgreSQL membership. It stores no chat transcript. Send prior turns as `history`. See [sign-in and credentials](../README.md#authentication).
+The service authenticates each request using a JWE and a DataLayer membership check. It stores no chat transcript. Send prior turns as `history`. See [sign-in and credentials](../README.md#authentication).
 
 ## 2. Key terms (read this before the rest)
 

@@ -1,54 +1,68 @@
 package com.pmbotservice.security;
 
+import com.pmbotservice.web.dto.RefreshResponse;
 import com.pmbotservice.web.dto.SigninRequest;
 import com.pmbotservice.web.dto.SigninResponse;
 import java.nio.charset.StandardCharsets;
-import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.BadCredentialsException;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Mono;
 
 @AuthenticationEnabled
 @Service
+@RequiredArgsConstructor
 @Slf4j
 public class SigninService {
-  private final Accounts accounts;
-  private final PasswordEncoder encoder;
+  private final DataLayerAuthClient dataLayer;
   private final Tokens tokens;
-  private final String dummyHash;
 
-  SigninService(Accounts accounts, PasswordEncoder encoder, Tokens tokens) {
-    this.accounts = accounts;
-    this.encoder = encoder;
-    this.tokens = tokens;
-    // Unknown and inactive users incur the same BCrypt work as a wrong password.
-    this.dummyHash = encoder.encode(UUID.randomUUID().toString());
+  private final Authenticator authenticator;
+
+  public record Result(SigninResponse response, String refreshToken) {
+    @Override
+    public String toString() {
+      return "SigninResult[redacted]";
+    }
   }
 
-  public SigninResponse signIn(SigninRequest request) {
+  public Mono<Result> signIn(SigninRequest request) {
+    // Preserve the existing byte limit even for multibyte passwords.
     if (request.password().getBytes(StandardCharsets.UTF_8).length > 72) {
-      throw new BadCredentialsException("Invalid credentials");
+      return Mono.error(new BadCredentialsException("Invalid credentials"));
     }
-    var candidates = accounts.credentials(request.username());
-    if (candidates.isEmpty()) {
-      encoder.matches(request.password(), dummyHash);
-    }
-    // Usernames are unique only within a tenant. Never choose a tenant by row order.
-    Accounts.Credentials user = null;
-    for (var candidate : candidates) {
-      if (encoder.matches(request.password(), candidate.getPasswordHash())) {
-        if (user != null) {
-          throw new BadCredentialsException("Invalid credentials");
-        }
-        user = candidate;
-      }
-    }
-    if (user == null) {
-      throw new BadCredentialsException("Invalid credentials");
-    }
-    String token = tokens.issue(user.getUserId(), user.getUsername(), user.getTenantId());
-    log.info("Sign-in successful user={} tenant={}", user.getUserId(), user.getTenantId());
-    return new SigninResponse(user.getUsername(), user.getTenantName(), user.getTenantId(), token);
+    return dataLayer
+        .login(request)
+        .map(
+            user -> {
+              var grant =
+                  tokens.start(new Tokens.Identity(user.id(), user.username(), user.tenantId()));
+              log.info("Sign-in successful user={} tenant={}", user.id(), user.tenantId());
+              return new Result(
+                  new SigninResponse(
+                      user.username(),
+                      user.tenantName(),
+                      user.tenantId(),
+                      grant.access().token(),
+                      grant.access().expiresIn()),
+                  grant.refreshToken());
+            });
+  }
+
+  public Mono<RefreshResponse> refresh(String cookie) {
+    return Mono.defer(
+        () -> {
+          var verified = tokens.verifyRefresh(cookie);
+          return authenticator
+              .checkMembership(verified.identity())
+              .map(
+                  identity -> {
+                    var access = tokens.renew(verified);
+                    log.info(
+                        "Access renewed user={} tenant={}", identity.id(), identity.tenantId());
+                    return new RefreshResponse(access.token(), access.expiresIn());
+                  });
+        });
   }
 }

@@ -2,15 +2,14 @@ package com.pmbotservice.web.advice;
 
 import com.pmbotservice.common.ErrorCode;
 import com.pmbotservice.context.CorrelationIdFilter;
+import com.pmbotservice.security.DataLayerUnavailable;
 import com.pmbotservice.web.dto.ErrorResponse;
 import jakarta.validation.ConstraintViolationException;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.BadCredentialsException;
-import org.springframework.transaction.TransactionException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.bind.support.WebExchangeBindException;
@@ -31,18 +30,23 @@ public class GlobalExceptionHandler {
   @ExceptionHandler(BadCredentialsException.class)
   public ResponseEntity<ErrorResponse> invalidCredentials(ServerWebExchange exchange) {
     String id = correlationId(exchange);
-    log.warn("Sign-in rejected correlation={} category=invalid_credentials", id);
+    boolean refresh =
+        exchange.getRequest().getPath().value().endsWith(com.pmbotservice.web.ApiPaths.REFRESH);
+    log.warn("Authentication rejected correlation={} refresh={}", id, refresh);
     return ResponseEntity.status(401)
-        .body(ErrorResponse.of(ErrorCode.UNAUTHORIZED, "Invalid username or password", id));
+        .body(
+            ErrorResponse.of(
+                ErrorCode.UNAUTHORIZED,
+                refresh ? "Invalid or expired refresh token" : "Invalid username or password",
+                id));
   }
 
-  @ExceptionHandler({DataAccessException.class, TransactionException.class})
-  public ResponseEntity<ErrorResponse> persistence(
-      RuntimeException ex, ServerWebExchange exchange) {
+  @ExceptionHandler(DataLayerUnavailable.class)
+  public ResponseEntity<ErrorResponse> authUnavailable(ServerWebExchange exchange) {
     String id = correlationId(exchange);
-    log.error("Persistence failure correlation={} category={}", id, ex.getClass().getSimpleName());
+    log.error("DataLayer authentication unavailable correlation={}", id);
     return ResponseEntity.status(503)
-        .body(ErrorResponse.of(ErrorCode.DATABASE_UNAVAILABLE, "Service unavailable", id));
+        .body(ErrorResponse.of(ErrorCode.DATALAYER_UNAVAILABLE, "Service unavailable", id));
   }
 
   @ExceptionHandler(WebExchangeBindException.class)

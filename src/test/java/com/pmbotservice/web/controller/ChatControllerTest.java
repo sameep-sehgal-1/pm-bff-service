@@ -33,12 +33,40 @@ import org.springframework.test.web.servlet.client.RestTestClient;
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = "auth.enabled=true")
-class ChatControllerTest extends com.pmbotservice.TestDatabase {
+    properties = {"auth.enabled=true", "ml-agent.mode=mock"})
+class ChatControllerTest {
+  private static final String TENANT = java.util.UUID.randomUUID().toString();
+  private static final FakeDataLayer DATA = new FakeDataLayer();
+  private static io.grpc.Server server;
+
+  @org.springframework.test.context.DynamicPropertySource
+  static void configure(org.springframework.test.context.DynamicPropertyRegistry registry)
+      throws java.io.IOException {
+    server = DATA.start();
+    byte[] key = new byte[32];
+    new java.security.SecureRandom().nextBytes(key);
+    byte[] refreshKey = new byte[32];
+    new java.security.SecureRandom().nextBytes(refreshKey);
+    registry.add(
+        "auth.refresh.key", () -> java.util.Base64.getEncoder().encodeToString(refreshKey));
+    registry.add("auth.key", () -> java.util.Base64.getEncoder().encodeToString(key));
+    registry.add("datalayer.grpc.host", () -> "127.0.0.1");
+    registry.add("datalayer.grpc.port", server::getPort);
+    registry.add("datalayer.grpc.internal-token", () -> DATA.token);
+    registry.add("chatbot.cors.allowed-origins", () -> "https://test.example");
+  }
+
+  @org.junit.jupiter.api.AfterAll
+  static void close() {
+    if (server != null) server.shutdownNow();
+  }
+
   private String authorization;
+  private String refreshCookie;
+  private static final String REFRESH = "/back-office-ai-pm/api/v1/refresh";
+  private static final String LOGOUT = "/back-office-ai-pm/api/v1/logout";
   private static final String SIGNIN = "/back-office-ai-pm/api/v1/signin";
   private static final String CHAT = "/back-office-ai-pm/api/v1/chat/messages";
-  @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
   private String username;
   private String password;
 
@@ -56,14 +84,7 @@ class ChatControllerTest extends com.pmbotservice.TestDatabase {
     mlAgentCircuitBreaker.reset();
     username = "user" + java.util.UUID.randomUUID();
     password = java.util.UUID.randomUUID().toString();
-    String hash =
-        new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(10).encode(password);
-    jdbc.update(
-        "insert into core.users (user_id,tenant_id,username,password_hash) values (?,?,?,?)",
-        java.util.UUID.randomUUID(),
-        java.util.UUID.fromString(TENANT),
-        username,
-        hash);
+    DATA.reset(username, password, TENANT);
     var response =
         restTestClient
             .post()
@@ -82,12 +103,146 @@ class ChatControllerTest extends com.pmbotservice.TestDatabase {
             .jsonPath("$.tenantId")
             .isEqualTo(TENANT)
             .returnResult();
+    refreshCookie = response.getResponseHeaders().getFirst("Set-Cookie");
     authorization =
         "Bearer "
             + new tools.jackson.databind.ObjectMapper()
                 .readTree(response.getResponseBody())
                 .get("token")
                 .asString();
+  }
+
+  @Test
+  void refreshAndLogoutUseOnlyTheCookie() {
+    String attributes = refreshCookie.substring(refreshCookie.indexOf(';'));
+    assertThat(attributes)
+        .containsIgnoringCase("HttpOnly")
+        .contains("Secure", "SameSite=Strict", "Max-Age=28800", "Path=/back-office-ai-pm/api/v1");
+    String cookie = refreshCookie.split(";", 2)[0];
+    var result =
+        restTestClient
+            .post()
+            .uri(REFRESH)
+            .header("X-CSRF-Protection", "1")
+            .header("Cookie", cookie)
+            .header("Authorization", "Bearer expired")
+            .exchange()
+            .expectStatus()
+            .isOk()
+            .expectHeader()
+            .doesNotExist("Set-Cookie")
+            .expectBody()
+            .jsonPath("$.expiresIn")
+            .isEqualTo(900)
+            .jsonPath("$.refreshToken")
+            .doesNotExist()
+            .returnResult();
+    String replacement =
+        "Bearer "
+            + new tools.jackson.databind.ObjectMapper()
+                .readTree(result.getResponseBody())
+                .get("token")
+                .asString();
+    assertThat(replacement.equals(authorization)).isFalse();
+    assertThat(DATA.logins.get()).isEqualTo(1);
+    assertThat(DATA.lookups.get()).isEqualTo(1);
+    authorization = replacement;
+    protectedRequest(200);
+    var logout =
+        restTestClient
+            .post()
+            .uri(LOGOUT)
+            .header("Cookie", cookie)
+            .header("X-CSRF-Protection", "1")
+            .exchange()
+            .expectStatus()
+            .isNoContent()
+            .expectBody()
+            .returnResult();
+    assertThat(logout.getResponseHeaders().getFirst("Set-Cookie"))
+        .contains("Max-Age=0", "Path=/back-office-ai-pm/api/v1");
+  }
+
+  @Test
+  void refreshRejectsInvalidCookiesWrongTokenTypesAndCrossOriginRequests() {
+    String cookie = refreshCookie.split(";", 2)[0];
+    for (String path : List.of(REFRESH, LOGOUT)) {
+      restTestClient
+          .post()
+          .uri(path)
+          .header("Cookie", cookie)
+          .exchange()
+          .expectStatus()
+          .isForbidden();
+      restTestClient
+          .post()
+          .uri(path)
+          .header("Cookie", cookie)
+          .header("X-CSRF-Protection", "1")
+          .header("Origin", "https://untrusted.example")
+          .exchange()
+          .expectStatus()
+          .isForbidden();
+    }
+    restTestClient
+        .options()
+        .uri(REFRESH)
+        .header("Origin", "https://test.example")
+        .header("Access-Control-Request-Method", "POST")
+        .header("Access-Control-Request-Headers", "X-CSRF-Protection")
+        .exchange()
+        .expectStatus()
+        .isOk()
+        .expectHeader()
+        .valueEquals("Access-Control-Allow-Credentials", "true");
+    restTestClient
+        .post()
+        .uri(REFRESH)
+        .header("X-CSRF-Protection", "1")
+        .exchange()
+        .expectStatus()
+        .isUnauthorized();
+    for (String invalid : List.of("bad", authorization.substring(7))) {
+      restTestClient
+          .post()
+          .uri(REFRESH)
+          .header("Cookie", "refresh_token=" + invalid)
+          .header("X-CSRF-Protection", "1")
+          .exchange()
+          .expectStatus()
+          .isUnauthorized();
+    }
+    authorization = "Bearer " + cookie.substring(cookie.indexOf('=') + 1);
+    protectedRequest(401);
+    assertThat(DATA.lookups.get()).isZero();
+  }
+
+  @Test
+  void refreshRequiresActiveUnchangedMembershipAndHealthyDataLayer() {
+    var original = DATA.current;
+    for (var user :
+        List.of(
+            original.toBuilder().setStatus("LOCKED").build(),
+            original.toBuilder().setTenantId(java.util.UUID.randomUUID().toString()).build())) {
+      DATA.current = user;
+      restTestClient
+          .post()
+          .uri(REFRESH)
+          .header("Cookie", refreshCookie.split(";", 2)[0])
+          .header("X-CSRF-Protection", "1")
+          .exchange()
+          .expectStatus()
+          .isUnauthorized();
+    }
+    DATA.lookupError = io.grpc.Status.UNAVAILABLE;
+    restTestClient
+        .post()
+        .uri(REFRESH)
+        .header("Cookie", refreshCookie.split(";", 2)[0])
+        .header("X-CSRF-Protection", "1")
+        .exchange()
+        .expectStatus()
+        .isEqualTo(503);
   }
 
   @Test
@@ -437,154 +592,104 @@ class ChatControllerTest extends com.pmbotservice.TestDatabase {
   }
 
   @Test
-  void signsInAcrossTenantsAndRejectsCaseInsensitiveDuplicates() {
-    var tenantId = java.util.UUID.randomUUID();
-    var code = tenantId.toString();
-    jdbc.update(
-        "insert into core.tenants (tenant_id,tenant_code,tenant_name,status,created_at) values (?,?,?,'ACTIVE',now())",
-        tenantId,
-        code,
-        "Other bank");
-    String otherUsername = "Other.Admin_+@-" + "x".repeat(99) + java.util.UUID.randomUUID();
-    assertThat(otherUsername).hasSize(150);
-    var otherPassword = java.util.UUID.randomUUID().toString();
-    var hash =
-        new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(10)
-            .encode(otherPassword);
-    jdbc.update(
-        "insert into core.users (user_id,tenant_id,username,password_hash) values (?,?,?,?)",
-        java.util.UUID.randomUUID(),
-        tenantId,
-        otherUsername,
-        hash);
-    var result =
-        restTestClient
-            .post()
-            .uri(SIGNIN)
-            .header("tenant", TENANT)
-            .body(
-                Map.of(
-                    "username",
-                    otherUsername.toLowerCase(java.util.Locale.ROOT),
-                    "password",
-                    otherPassword,
-                    "tenant",
-                    TENANT))
-            .exchange()
-            .expectStatus()
-            .isOk()
-            .expectBody()
-            .jsonPath("$.username")
-            .isEqualTo(otherUsername)
-            .jsonPath("$.tenantName")
-            .isEqualTo("Other bank")
-            .jsonPath("$.tenantId")
-            .isEqualTo(code)
-            .returnResult();
-    String otherAuth =
-        "Bearer "
-            + new tools.jackson.databind.ObjectMapper()
-                .readTree(result.getResponseBody())
-                .get("token")
-                .asString();
+  void rechecksMembershipOnEveryRequest() {
+    assertThat(DATA.logins.get()).isEqualTo(1);
+    assertThat(DATA.lookups.get()).isZero();
+    var original = DATA.current;
+    for (var changed :
+        List.of(
+            original.toBuilder().setTenantId(java.util.UUID.randomUUID().toString()).build(),
+            original.toBuilder().setUserId(java.util.UUID.randomUUID().toString()).build(),
+            original.toBuilder().setStatus("INACTIVE").build(),
+            original.toBuilder().setUsername("another").build())) {
+      DATA.current = changed;
+      protectedRequest(401);
+    }
+    assertThat(DATA.lookups.get()).isEqualTo(4);
+    assertThat(DATA.logins.get()).isEqualTo(1);
+  }
+
+  private void protectedRequest(int expected) {
     restTestClient
         .post()
         .uri(CHAT)
-        .header("Authorization", otherAuth)
-        .header("tenant", code)
-        .body(Map.of("message", "hello"))
-        .exchange()
-        .expectStatus()
-        .isOk();
-    restTestClient
-        .post()
-        .uri(CHAT)
-        .header("Authorization", otherAuth)
+        .header("Authorization", authorization)
         .header("tenant", TENANT)
         .body(Map.of("message", "hello"))
         .exchange()
         .expectStatus()
-        .isForbidden();
-    restTestClient
-        .post()
-        .uri(SIGNIN)
-        .body(Map.of("username", username, "password", password))
-        .exchange()
-        .expectStatus()
-        .isOk()
-        .expectBody()
-        .jsonPath("$.tenantId")
-        .isEqualTo(TENANT);
+        .isEqualTo(expected);
+  }
 
-    jdbc.update("update core.tenants set status='INACTIVE' where tenant_id=?", tenantId);
-    restTestClient
-        .post()
-        .uri(SIGNIN)
-        .body(
-            Map.of(
-                "username",
-                otherUsername.toLowerCase(java.util.Locale.ROOT),
-                "password",
-                otherPassword))
-        .exchange()
-        .expectStatus()
-        .isUnauthorized();
+  @Test
+  void userDetailsAcceptsLoginTimestampsAndRejectsDeletedUser() {
+    var stamp = com.google.protobuf.Timestamp.newBuilder().setSeconds(1700000100).build();
+    DATA.current = DATA.current.toBuilder().setLastLoginAt(stamp).setUpdatedAt(stamp).build();
+    protectedRequest(200);
+    DATA.lookupError = io.grpc.Status.NOT_FOUND;
+    protectedRequest(401);
+    assertThat(DATA.lookups.get()).isEqualTo(2);
+  }
+
+  @Test
+  void invalidJweDoesNotCallDataLayer() {
     restTestClient
         .post()
         .uri(CHAT)
-        .header("Authorization", otherAuth)
-        .header("tenant", code)
-        .exchange()
-        .expectStatus()
-        .isUnauthorized();
-
-    jdbc.update("update core.tenants set status='ACTIVE' where tenant_id=?", tenantId);
-    jdbc.update(
-        "update core.users set username=? where tenant_id=?",
-        username.toUpperCase(java.util.Locale.ROOT),
-        tenantId);
-    restTestClient
-        .post()
-        .uri(SIGNIN)
-        .body(Map.of("username", username, "password", otherPassword))
-        .exchange()
-        .expectStatus()
-        .isOk()
-        .expectBody()
-        .jsonPath("$.tenantId")
-        .isEqualTo(code);
-    restTestClient
-        .post()
-        .uri(SIGNIN)
-        .body(Map.of("username", username, "password", password))
-        .exchange()
-        .expectStatus()
-        .isOk()
-        .expectBody()
-        .jsonPath("$.tenantId")
-        .isEqualTo(TENANT);
-    jdbc.update(
-        "update core.users set password_hash=? where tenant_id=?",
-        new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(10).encode(password),
-        tenantId);
-    restTestClient
-        .post()
-        .uri(SIGNIN)
+        .header("Authorization", "Bearer invalid")
         .header("tenant", TENANT)
-        .body(Map.of("username", username, "password", password))
         .exchange()
         .expectStatus()
         .isUnauthorized();
+    assertThat(DATA.lookups.get()).isZero();
+  }
 
-    org.assertj.core.api.Assertions.assertThatThrownBy(
-            () ->
-                jdbc.update(
-                    "insert into core.users (user_id,tenant_id,username,password_hash) values (?,?,?,?)",
-                    java.util.UUID.randomUUID(),
-                    tenantId,
-                    username,
-                    hash))
-        .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
+  @Test
+  void incompleteLoginCannotIssueToken() {
+    var original = DATA.current;
+    for (var reply :
+        List.of(
+            original.toBuilder().clearTenantName().build(),
+            original.toBuilder().setTenantId("not-a-uuid").build(),
+            original.toBuilder().clearUserId().build())) {
+      DATA.current = reply;
+      restTestClient
+          .post()
+          .uri(SIGNIN)
+          .body(Map.of("username", username, "password", password))
+          .exchange()
+          .expectStatus()
+          .isEqualTo(503)
+          .expectBody()
+          .jsonPath("$.token")
+          .doesNotExist();
+    }
+  }
+
+  @Test
+  void dataLayerFailureNeverBypassesAuth() {
+    DATA.current = DATA.current.toBuilder().clearStatus().build();
+    protectedRequest(503);
+    for (var error :
+        List.of(
+            io.grpc.Status.UNIMPLEMENTED,
+            io.grpc.Status.PERMISSION_DENIED,
+            io.grpc.Status.UNAVAILABLE,
+            io.grpc.Status.UNAUTHENTICATED,
+            io.grpc.Status.DEADLINE_EXCEEDED)) {
+      DATA.lookupError = DATA.loginError = error.withDescription("private upstream detail");
+      protectedRequest(503);
+      restTestClient
+          .post()
+          .uri(SIGNIN)
+          .body(Map.of("username", username, "password", password))
+          .exchange()
+          .expectStatus()
+          .isEqualTo(503)
+          .expectBody()
+          .jsonPath("$.message")
+          .isEqualTo("Service unavailable");
+    }
   }
 
   @Test
@@ -625,7 +730,7 @@ class ChatControllerTest extends com.pmbotservice.TestDatabase {
         .expectStatus()
         .isBadRequest();
     for (String status : List.of("LOCKED", "INACTIVE")) {
-      jdbc.update("update core.users set status=? where username=?", status, username);
+      DATA.current = DATA.current.toBuilder().setStatus(status).build();
       restTestClient
           .post()
           .uri(SIGNIN)
@@ -698,6 +803,10 @@ class ChatControllerTest extends com.pmbotservice.TestDatabase {
         .expectStatus()
         .isOk()
         .expectBody()
+        .jsonPath("$.paths['" + REFRESH + "'].post")
+        .exists()
+        .jsonPath("$.paths['" + LOGOUT + "'].post")
+        .exists()
         .jsonPath("$.components.securitySchemes.JWE.bearerFormat")
         .isEqualTo("JWE")
         .jsonPath("$.paths['/back-office-ai-pm/api/v1/signup']")

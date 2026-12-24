@@ -1,36 +1,31 @@
 # Policy Manager chat backend
 
-This Java 21 Spring Boot service streams Policy Manager responses over WebFlux SSE. PostgreSQL stores accounts and tenants. The caller resends chat history for each turn. See the [chat guide](docs/CHAT_API_GUIDE.md), [architecture](docs/ARCHITECTURE.md) and [curl reference](docs/API_CURL_REFERENCE.md).
+This Java 21 Spring Boot service streams Policy Manager responses over WebFlux SSE. DataLayer owns accounts, credentials and tenant membership. The caller resends chat history for each turn. See the [chat guide](docs/CHAT_API_GUIDE.md), [architecture](docs/ARCHITECTURE.md) and [curl reference](docs/API_CURL_REFERENCE.md).
 
 ## Deployment
 
-1. For a fresh installation in the configured PostgreSQL 13+ database, manually run [docs/provision.sql](docs/provision.sql) as the schema owner. For example, run `psql -X -v ON_ERROR_STOP=1 -d datalayer -f docs/provision.sql`. Existing objects are skipped. Section 5 contains commented demo inserts for local use only. Check constraints on previously created tables separately.
-2. Provision an ACTIVE tenant and existing ACTIVE users with tenant-scoped usernames and BCrypt hashes. The runtime role only needs CONNECT, USAGE on `core` and SELECT on both tables. Account provisioning and password changes happen outside this application.
+1. Enable authentication with `AUTH_ENABLED=true`. Configure the DataLayer gRPC host, port and internal token, plus separate access and refresh JWE keys. The BFF needs no database connection, JDBC driver, schema provisioning or database permissions.
+2. Verify that DataLayer exposes **both** RPCs from [auth.proto](src/main/proto/datalayer/v1/auth.proto). The lookup uses the supplied `GetDetailsByUserIdRequest` and `UserDetailsResponse` messages. Confirm the inferred RPC name `GetDetailsByUserId` and the Login field numbers before deployment. See [integration notes](docs/DATALAYER_AUTH.md).
 3. Apply TLS, sign-in throttling and network access controls at ingress. Keep operational endpoints on a restricted network.
 4. Run `./mvnw clean verify` or `.\mvnw.cmd clean verify` on Windows. Start with `java -jar target/PM-BotService-0.0.1-SNAPSHOT.jar`. Use `ML_AGENT_MODE=mock` for local SSE testing. The default is `grpc`. Check the configured agent host, port and Harness token before deployment.
 
-**The application executes no DDL.** Hibernate uses `ddl-auto: none`, SQL initialization is disabled and no migration tool runs. The SQL file is outside the application resources. Before Hibernate initializes, the service validates connectivity, catalog, schema and both tables using a read-only JDBC connection and metadata. Errors stop startup with `Database connectivity or metadata failure`, `Unexpected database, expected datalayer`, `Missing schema core`, `Missing table core.tenants` or `Missing table core.users`. Availability checks do not validate column definitions or repair drift.
-
-### Data model
-
-- `core.tenants` has a UUID `tenant_id`, `tenant_name`, unique `tenant_code`, `status` and `created_at`. The API displays the name and returns the UUID.
-- `core.users` stores `user_id` and `tenant_id` UUIDs, a case-insensitive username unique within its tenant, optional first, middle and last names, a BCrypt hash in `password_hash` (TEXT), optional `email` (254 characters), `role` (100 characters, default ADMIN) and `status` (ACTIVE by default, INACTIVE or LOCKED). Only ACTIVE users in ACTIVE tenants can authenticate. Role is stored as account metadata and grants no additional permissions in this service.
-- `Tenant.users` and `Account.tenant` are lazy one-to-many and many-to-one associations. A single projection query checks current membership without loading credential hashes or the user collection.
-
 ### Configuration
 
-[application.yml](src/main/resources/application.yml) supplies the defaults. Set `SPRING_PROFILES_ACTIVE` to `development`, `staging` or `production` (default). Development permits localhost browser origins. Staging adjusts tracing sampling. Authentication defaults to enabled in every profile.
+[application.yml](src/main/resources/application.yml) supplies the defaults. Set `SPRING_PROFILES_ACTIVE` to `development`, `staging` or `production` (default). Development permits localhost browser origins. Staging adjusts tracing sampling. Explicitly set AUTH_ENABLED=true for a secured deployment.
 
 | Variables | Meaning and defaults |
 |---|---|
-| `DB_USERNAME`, `DB_PASSWORD` | Required runtime credentials from the secret manager |
-| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_SCHEMA` | data-layer-db, 5436, datalayer, core. Entity mappings require core |
-| `DB_URL`, `DB_DRIVER` | Override the composed JDBC URL or PostgreSQL driver. Keep credentials separate. Use `sslmode=verify-full` and trusted CA certificates for remote PostgreSQL |
-| `DB_TIMEOUT_MS`, `DB_MIN_IDLE`, `DB_MAX_POOL`, `DB_VALIDATION_SECONDS` | 5000, 1, 10, 3 |
+| `AUTH_ENABLED` | Default true. Set false only for isolated local testing |
+| `DATALAYER_GRPC_HOST`, `DATALAYER_GRPC_PORT` | Assumed defaults `data-layer`, `50051`. Override for your service |
+| `DATALAYER_INTERNAL_TOKEN` | Required with authentication enabled. Inject the raw internal credential without the Bearer prefix |
+| `DATALAYER_GRPC_TIMEOUT` | Per-RPC deadline, default 5s |
+| `DATALAYER_GRPC_MAX_INBOUND_BYTES` | Default 2147483647 to match the server. Reduce for smaller auth replies if appropriate |
 | `JWE_KEY` | Required standard Base64 encoding of 32 cryptographically random bytes |
+| `JWE_REFRESH_KEY` | Independent Base64-encoded 32-byte random secret. Required when auth is enabled |
+| `JWE_REFRESH_LIFETIME`, `JWE_REFRESH_AUDIENCE`, `JWE_REFRESH_COOKIE` | 8h, pm-refresh, refresh_token |
 | `JWE_ALGORITHM`, `JWE_ENCRYPTION` | Only `dir` and `A256GCM` are accepted. Invalid settings fail startup |
 | `JWE_ISSUER`, `JWE_AUDIENCE`, `JWE_LIFETIME` | pm-bff-service, pm-chat, 15m. Use distinct issuers, audiences and keys across environments |
-| `AUTH_HEADER`, `AUTH_PREFIX`, `BCRYPT_COST` | Authorization, Bearer, 12 |
+| `AUTH_HEADER`, `AUTH_PREFIX` | Authorization, Bearer |
 | `SERVER_PORT`, `CONTEXT_PATH`, `API_BASE_PATH` | 8081, empty, /back-office-ai-pm. The API prefix applies to controllers only |
 | `SWAGGER_PATH`, `OPENAPI_PATH` | /swagger-ui.html, /v3/api-docs |
 | `CORS_ALLOWED_ORIGINS`, `LOG_LEVEL_COM_PMBOTSERVICE` | Comma-separated trusted browser origins, INFO |
@@ -48,11 +43,11 @@ Tune the agent with `ML_AGENT_FIRST_RESPONSE_TIMEOUT`, `ML_AGENT_IDLE_TIMEOUT`, 
 
 ## Authentication
 
-Set `auth.enabled` in `application.yml` or override it with `AUTH_ENABLED` and restart. Use `true` (default) for normal JWE authentication.
+Set `auth.enabled` in `application.yml` or override it with `AUTH_ENABLED` and restart. Use `true` for normal JWE authentication.
 
-Set `AUTH_ENABLED=false` only for isolated local testing. The server binds to loopback, disables sign-in, hides JWE in Swagger and denies Actuator access. Chat accepts a single required `tenant` header and optional `X-Org-Id` without a token. The tenant is unverified. Database startup validation still runs. Do not expose this mode through a proxy or tunnel and use `ML_AGENT_MODE=mock` to avoid sending unverified data to a live agent.
+Set `AUTH_ENABLED=false` only for isolated local testing. The server binds to loopback, disables sign-in, hides JWE in Swagger and denies Actuator access. Chat accepts a single required `tenant` header and optional `X-Org-Id` without a token. The tenant is unverified. No DataLayer auth client is created. Do not expose this mode through a proxy or tunnel and use `ML_AGENT_MODE=mock` to avoid sending unverified data to a live agent.
 
-Public `POST /back-office-ai-pm/api/v1/signin` accepts an existing username and password. It requires no token or tenant header. Usernames accept 3 to 150 ASCII letters, digits or `._@+-`. Sign-in compares usernames case-insensitively across all tenants and preserves the stored spelling in the response and token. The password must fit in 72 UTF-8 bytes. Different tenants may share a username. Sign-in requires exactly one active account matching both username and password. Ambiguous credentials return 401. The matching account supplies the tenant UUID and name. It never creates users.
+Public `POST /back-office-ai-pm/api/v1/signin` accepts an existing username and password. It requires no token or tenant header. Usernames accept 3 to 150 ASCII letters, digits or `._@+-`. Passwords must fit in 72 UTF-8 bytes. DataLayer Login verifies the credentials. The BFF issues a JWE using the canonical user and tenant IDs returned by that RPC. It never creates users.
 
 ```json
 {"username":"alex","password":"example-only-passphrase"}
@@ -61,27 +56,43 @@ Public `POST /back-office-ai-pm/api/v1/signin` accepts an existing username and 
 A successful sign-in returns HTTP 200. The token below is a placeholder.
 
 ```json
-{"username":"alex","tenantName":"Example Bank","tenantId":"a38e0adb-a032-44ee-940a-c6df54c9efae","token":"<compact JWE>"}
+{"username":"alex","tenantName":"Example Bank","tenantId":"a38e0adb-a032-44ee-940a-c6df54c9efae","token":"<compact JWE>","expiresIn":900}
 ```
 
-Nimbus creates an RFC 7516 compact encrypted JWT using direct symmetric key management and authenticated AES-GCM encryption. The authentication tag protects the encrypted claims and protected header. The service verifies `iss`, `aud`, `sub` (user UUID), `username`, `tenant_id`, `iat`, `exp` and `jti`. The token is a bearer credential. Keep it out of URLs, logs and persistent browser storage. Sign in again after expiration to obtain a fresh token.
+Nimbus creates an RFC 7516 compact encrypted JWT using direct symmetric key management and authenticated AES-GCM encryption. The authentication tag protects the encrypted claims and protected header. The service verifies `iss`, `aud`, `sub` (user UUID), `username`, `tenant_id`, `iat`, `exp` and `jti`. The token is a bearer credential. Keep it out of URLs, logs and persistent browser storage. Use the refresh cookie after access expiry. Tokens issued before the token_type claim was introduced require a new sign-in.
 
 Open `/swagger-ui.html` and select **Authentication** and call `POST /api/v1/signin`. Choose **Authorize** and paste the token alone for the default bearer scheme. Supply `tenant` (returned UUID) on each protected operation. For curl send `Authorization: Bearer <token>` and `tenant`. Chat forwards an optional nonblank `X-Org-Id` to the ML Agent as caller-supplied metadata. It has no effect on authentication or authorization. OpenAPI JSON is public at `/v3/api-docs`. Actuator endpoints require the same credentials. Use authenticated probes for health details. The Docker liveness check only verifies HTTP responsiveness through the expected 401 response.
 
-Spring Security runs statelessly with a no-op WebFlux security context repository and request cache. The filter rejects requests before SSE begins. Account or tenant deactivation takes effect on the next request. The downstream agent never receives the frontend JWE. Configure separate Harness credentials when required.
+Spring Security runs statelessly with a no-op WebFlux security context repository and request cache. The filter rejects requests before SSE begins. User deactivation takes effect on the next request. DataLayer must reject inactive tenants because its response contains only user status. The downstream agent never receives the frontend JWE. Configure separate Harness credentials when required.
 
 | HTTP | Cause |
 |---|---|
 | 400 | Invalid request or password length |
 | 401 | Invalid credentials, missing, invalid or expired token, unknown or inactive account, inactive tenant or stale membership |
 | 403 | Missing or conflicting tenant |
-| 503 | Database unavailable |
+| 503 | DataLayer unavailable, incompatible response or internal credential failure |
 
 Errors contain `errorCode`, `message`, `correlationId` and `timestamp`. Use `X-Correlation-Id` to trace a request. Failures after streaming begins follow the SSE contract below.
 
+## Refresh and logout
+
+Sign-in sets a host-only `Secure; HttpOnly; SameSite=Strict` cookie scoped to the configured API prefix and `/api/v1`. Use HTTPS. Keep the access token in memory. The refresh token never appears in the response JSON. Use two independent 256-bit keys and distinct audiences. Configure the same pair on all replicas. Both lifetimes must be positive whole seconds and refresh must last longer than access.
+
+| Request | Required input | Success |
+|---|---|---|
+| `POST /api/v1/signin` | JSON username and password | 200 with identity, token, expiresIn and Set-Cookie |
+| `POST /api/v1/refresh` | Cookie and `X-CSRF-Protection: 1` | 200 with token and expiresIn in seconds |
+| `POST /api/v1/logout` | `X-CSRF-Protection: 1` | 204 with expired cookie, even if missing or expired |
+
+Prepend the API base path. Refresh and logout need no access token or tenant header. Each refresh verifies the refresh JWE and calls DataLayer GetDetailsByUserId to check the current user ID, username, tenant UUID and ACTIVE status. The original cookie is reused. The access lifetime defaults to 15 minutes and is capped at the original eight-hour deadline. There is no sliding extension. Invalid cookies and revoked membership return 401, missing CSRF headers return 403 and DataLayer outages return 503.
+
+Use the [browser client example](docs/chat-client.mjs) for automatic refresh on the first 401 and one retry. The BFF cannot refresh a browser token without a client request. Return to sign-in if refresh returns 401. A 503 is transient. The example does not restart a running SSE stream. For a different frontend origin, set `CORS_ALLOWED_ORIGINS` to explicit trusted origins and use `credentials: "include"` for sign-in, refresh and logout. Wildcards are ignored on these routes. Strict cookies require a same-site frontend.
+
+**Stateless limitation.** Logout clears the browser cookie. Clear the access token in the frontend too. Copied tokens can be replayed until expiration while membership remains active. There is no per-device revocation, reuse detection or refresh token rotation. Protect the keys and use short lifetimes appropriate to your environment.
+
 ## Tests
 
-The default suite provisions a test-only in-memory fixture before Spring starts. To repeat the integration suite on PostgreSQL, use an isolated disposable database named `outseer`, apply the manual script, and seed tenant UUID `a38e0adb-a032-44ee-940a-c6df54c9efae`, code `TEST`, name `Test bank` and status `ACTIVE`. Set `TEST_OUTSEER_URL` to that JDBC URL and supply `DB_USERNAME` and `DB_PASSWORD`. Tests insert users and tenants and temporarily disable an additional test tenant. Never point them at shared data.
+The Maven suite starts a loopback gRPC UserAuthService test server. It needs no external database, internal token or live DataLayer. Run `./mvnw clean verify`. Contract compatibility still requires a test against the deployed service.
 
 ## SSE event contract (FE ↔ BE)
 

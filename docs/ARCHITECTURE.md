@@ -2,7 +2,7 @@
 
 ## Scope
 
-WebFlux streams chat turns through the configured gRPC or mock agent. PostgreSQL holds tenant and account data. The service keeps conversation history in the request only. See [deployment and authentication](../README.md) for the API contract, configuration and database prerequisites.
+WebFlux streams chat turns through the configured gRPC or mock agent. DataLayer supplies user and tenant data through gRPC. The service keeps conversation history in the request only. See [deployment and authentication](../README.md) for the API contract, configuration and database prerequisites.
 
 ## 1. Spring MVC vs WebFlux — superseded decision
 
@@ -30,7 +30,7 @@ rewrite from zero.
 Frontend (curl/Swagger)
    │  POST /api/v1/chat/messages   (Accept: text/event-stream)
    |  Headers: Authorization, tenant, optional X-Org-Id
-   |  JweFilter checks the encrypted token and current database membership.
+   |  JweFilter checks the encrypted token and current DataLayer membership.
    |  ScopePolicy verifies the requested tenant UUID.
    |  Authentication failures return JSON before streaming.
 ChatController
@@ -690,7 +690,7 @@ concurrency, even by accident.
 
 ## 12. Logging
 
-Correlation IDs link filter outcomes, sign-in and SSE lifecycle events. Authentication errors include categories only. Never enable HTTP request dumps or Hibernate parameter tracing in deployments handling real credentials.
+Correlation IDs link filter outcomes, sign-in and SSE lifecycle events. Authentication errors include categories only. Never enable HTTP request dumps or gRPC payload tracing in deployments handling real credentials.
 
 ## 13. Metrics
 
@@ -780,15 +780,15 @@ as JSON at all.
 
 ## 17. Security and persistence
 
-With auth.enabled=false the server binds to loopback. Only documentation and chat are available. The local chat chain denies every other protected route. The resolver requires a tenant header, supplies an unknown user and preserves optional X-Org-Id. PostgreSQL validation remains enabled.
+With auth.enabled=false the server binds to loopback. Only documentation and chat are available. The local chat chain denies every other protected route. The resolver requires a tenant header, supplies an unknown user and preserves optional X-Org-Id. The DataLayer authentication client is disabled.
 
-With auth.enabled=true (default), Spring Security selects the public chain only for the sign-in POST and documentation GETs. The second chain authenticates every other request. Both disable interactive login and session persistence. A no-op security context repository and request cache implement stateless security for WebFlux.
+With auth.enabled=true (default), Spring Security allows sign-in, refresh and logout POSTs and documentation GETs without an access token. Refresh verifies the separate refresh JWE and current membership. Both cookie operations require X-CSRF-Protection set to 1 and only allow explicit origins for credentialed requests. The second chain authenticates every other request. Both disable interactive login and session persistence. A no-op security context repository and request cache implement stateless security for WebFlux.
 
-`SigninService` looks up the case-insensitive username across tenants and joins the active tenant. A locked or inactive account fails sign-in and subsequent JWE checks. The database enforces uniqueness on (tenant_id, lower(username)). If multiple active accounts match the same username and password, the service returns 401. Caller-supplied tenant values cannot select the account. BCrypt verification runs after the query. An unknown or inactive account triggers a dummy BCrypt comparison and the same generic 401 as a wrong password. Only verified credentials produce a fresh JWE. Authentication performs no database writes.
+`SigninService` sends the username and password once to DataLayer `UserAuthService.Login`. After success, the BFF creates a JWE using the returned user UUID, username and tenant UUID. No password, internal token or JWE is cached.
 
-`Tokens` accepts only the configured direct AES-256-GCM profile, checks the compact structure, authenticates the protected header and ciphertext, and validates identity, audience, issuer and time constraints. `Authenticator` reads a projection joining users and tenants. `ScopePolicy` validates the tenant header against verified membership. Each request gets a fresh reactive SecurityContext. The exchange carries a verified RequestContext into the existing chat pipeline. Blocking JPA and BCrypt work runs on bounded elastic workers.
+`Tokens` accepts only the configured direct AES-256-GCM profile, checks the compact structure, authenticates the protected header and ciphertext, and validates identity, audience, issuer and time constraints. `Authenticator` calls `GetDetailsByUserId` once with the verified user UUID for each valid JWE and checks the returned user ID, username, tenant UUID and ACTIVE user status. DataLayer must enforce tenant activation. `ScopePolicy` validates the tenant header against verified membership. Each request gets a fresh reactive SecurityContext. The exchange carries a verified RequestContext into the existing chat pipeline. A cancellable asynchronous gRPC future bridges both unary RPCs into Reactor.
 
-`DatabaseValidation` runs before the entity manager factory. JDBC metadata provides read-only availability checks. [Manual provisioning](provision.sql) is a separate administrative step.
+See [DataLayer authentication](DATALAYER_AUTH.md) for the RPC assumptions and error mapping. The BFF no longer connects to PostgreSQL.
 
 ## 18. Configuration Management
 

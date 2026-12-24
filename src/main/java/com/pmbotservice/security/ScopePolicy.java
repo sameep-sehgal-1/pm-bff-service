@@ -10,9 +10,8 @@ import org.springframework.stereotype.Component;
 @Component
 class ScopePolicy {
 
-  void authorize(Accounts.Membership membership, HttpHeaders headers) {
-    if (!List.of(membership.getTenantId().toString())
-        .equals(headers.get(RequestHeaders.TENANT_ID))) {
+  void authorize(Tokens.Identity identity, HttpHeaders headers) {
+    if (!List.of(identity.tenantId().toString()).equals(headers.get(RequestHeaders.TENANT_ID))) {
       throw new AccessDeniedException("Invalid scope");
     }
   }

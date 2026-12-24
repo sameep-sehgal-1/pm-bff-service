@@ -9,26 +9,6 @@ spring:
     default: production
   webflux:
     base-path: ${CONTEXT_PATH:}
-  datasource:
-    url: ${DB_URL:jdbc:postgresql://${database.host}:${database.port}/${database.name}}
-    driver-class-name: ${DB_DRIVER:org.postgresql.Driver}
-    username: ${DB_USERNAME:datalayer}
-    password: ${DB_PASSWORD:9e3d6be0dc133d6fbd2c19af82b64225}
-    hikari:
-      connection-timeout: ${DB_TIMEOUT_MS:5000}
-      minimum-idle: ${DB_MIN_IDLE:1}
-      maximum-pool-size: ${DB_MAX_POOL:10}
-      initialization-fail-timeout: -1
-  jpa:
-    open-in-view: false
-    generate-ddl: false
-    hibernate:
-      ddl-auto: none
-    properties:
-      hibernate.default_schema: ${database.schema}
-  sql:
-    init:
-      mode: never
   lifecycle:
     # How long in-flight requests/streams get to finish on shutdown before being force-closed.
     timeout-per-shutdown-phase: 300s
@@ -37,25 +17,30 @@ spring:
     # generous but not unbounded). The ML-agent WebClient has its own, separately configured limit.
     max-in-memory-size: 256KB
 
-database:
-  host: ${DB_HOST:data-layer-db}
-  port: ${DB_PORT:5436}
-  name: ${DB_NAME:datalayer}
-  schema: ${DB_SCHEMA:core}
-  validation-timeout-seconds: ${DB_VALIDATION_SECONDS:3}
+datalayer:
+  grpc:
+    host: ${DATALAYER_GRPC_HOST:outseer-data-layer-1}
+    port: ${DATALAYER_GRPC_PORT:9097}
+    internal-token: ${DATALAYER_INTERNAL_TOKEN:}
+    timeout: ${DATALAYER_GRPC_TIMEOUT:300s}
+    max-inbound-bytes: ${DATALAYER_GRPC_MAX_INBOUND_BYTES:2147483647}
 
 auth:
   # false allows local chat only, binds to loopback and denies Actuator.
-  enabled: ${AUTH_ENABLED:false}
+  enabled: ${AUTH_ENABLED:true}
   issuer: ${JWE_ISSUER:pm-bff-service}
   audience: ${JWE_AUDIENCE:pm-chat}
   lifetime: ${JWE_LIFETIME:15m}
+  refresh:
+    lifetime: ${JWE_REFRESH_LIFETIME:8h}
+    audience: ${JWE_REFRESH_AUDIENCE:pm-refresh}
+    key: ${JWE_REFRESH_KEY:}
+    cookie-name: ${JWE_REFRESH_COOKIE:refresh_token}
   header: ${AUTH_HEADER:Authorization}
   prefix: ${AUTH_PREFIX:Bearer}
   algorithm: ${JWE_ALGORITHM:dir}
   encryption: ${JWE_ENCRYPTION:A256GCM}
   key: ${JWE_KEY:}
-  bcrypt-cost: ${BCRYPT_COST:12}
 
 springdoc:
   swagger-ui:
@@ -108,7 +93,7 @@ ml-agent:
   idle-timeout: ${ML_AGENT_IDLE_TIMEOUT:300s}
   grpc-max-inbound-message-size: 1MB
   # Feature toggle for sending Harness gRPC auth token in metadata
-  send-harness-auth-token-enabled: ${SEND_HARNESS_AUTH_TOKEN_ENABLED:false}
+  send-harness-auth-token-enabled: ${SEND_HARNESS_AUTH_TOKEN_ENABLED:true}
   # Harness gRPC authentication token (sent as "authorization: Bearer {token}" metadata when enabled)
   harness-grpc-auth-token: ${HARNESS_GRPC_AUTH_TOKEN:dummy}
 
@@ -155,10 +140,6 @@ logging:
     # %clr(%-5level) with no color argument uses Boot's built-in per-level coloring: ERROR=red, WARN=yellow, else=green.
     console: "%clr(%d{yyyy-MM-dd HH:mm:ss.SSS}){faint} %clr([%thread]){faint} %clr(%-5level) %clr([corrId=%X{correlationId:-},tenant=%X{tenantId:-},trace=%X{traceId:-},span=%X{spanId:-}]){cyan} %clr(%logger{36}){blue} %clr(-){faint} %msg%n%wEx"
   level:
-    org.hibernate.orm.connections.pool: WARN
-    org.hibernate.orm.jdbc.bind: "OFF"
-    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: "OFF"
-    org.hibernate.orm.jdbc.error: "OFF"
     com.pmbotservice: ${LOG_LEVEL_COM_PMBOTSERVICE:INFO}
 
 ---

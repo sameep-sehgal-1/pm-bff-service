@@ -1,3 +1,4 @@
+-- Historical database reference only. The BFF no longer provisions or queries this database.
 -- Connect to the configured PostgreSQL database before executing. For fresh installations only.
 
 -- 1. Create schema

@@ -2,7 +2,6 @@ package com.pmbotservice.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.pmbotservice.TestDatabase;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,15 +12,15 @@ import org.springframework.test.web.servlet.client.RestTestClient;
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = "auth.enabled=false")
-class LocalChatSecurityTest extends TestDatabase {
+    properties = {"auth.enabled=false", "ml-agent.mode=mock"})
+class LocalChatSecurityTest {
   @LocalServerPort int port;
   @Autowired ApplicationContext context;
 
   @Test
   void localChatNeedsTenantButNoCredentials() {
     assertThat(context.getBeansOfType(Tokens.class)).isEmpty();
-    assertThat(context.getBeansOfType(DatabaseValidation.class)).hasSize(1);
+    assertThat(context.getBeansOfType(DataLayerAuthClient.class)).isEmpty();
     var client = RestTestClient.bindToServer().baseUrl("http://localhost:" + port).build();
     String chat = "/back-office-ai-pm/api/v1/chat/messages";
     String signin = "/back-office-ai-pm/api/v1/signin";
@@ -32,6 +31,10 @@ class LocalChatSecurityTest extends TestDatabase {
         .expectStatus()
         .isOk()
         .expectBody()
+        .jsonPath("$.paths['/back-office-ai-pm/api/v1/refresh']")
+        .doesNotExist()
+        .jsonPath("$.paths['/back-office-ai-pm/api/v1/logout']")
+        .doesNotExist()
         .jsonPath("$.components.securitySchemes.JWE")
         .doesNotExist()
         .jsonPath("$.paths['" + signin + "']")
@@ -50,7 +53,7 @@ class LocalChatSecurityTest extends TestDatabase {
     client
         .post()
         .uri(chat)
-        .header("tenant", TENANT)
+        .header("tenant", "local-test")
         .header("X-Org-Id", "org-1")
         .body(Map.of("message", "hello"))
         .exchange()

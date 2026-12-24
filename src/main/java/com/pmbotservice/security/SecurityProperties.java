@@ -17,7 +17,19 @@ public record SecurityProperties(
     @NotBlank String algorithm,
     @NotBlank String encryption,
     String key,
-    @Min(10) @Max(16) int bcryptCost) {
+    @jakarta.validation.Valid @NotNull Refresh refresh) {
+
+  public record Refresh(
+      @NotNull Duration lifetime,
+      @NotBlank @Size(max = 128) String audience,
+      String key,
+      @NotBlank @Pattern(regexp = "[A-Za-z0-9_-]+") String cookieName) {
+    @Override
+    public String toString() {
+      return "Refresh[redacted]";
+    }
+  }
+
   @Override
   public String toString() {
     return "SecurityProperties[redacted]";
